@@ -1,3 +1,6 @@
+# Don't expect users to use asdf.
+.tool-versions
+
 # backend
 
 # The directory Mix will write compiled artifacts to.
