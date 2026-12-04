@@ -1,9 +1,9 @@
-defmodule Backend.MixProject do
+defmodule RoonBackend.MixProject do
   use Mix.Project
 
   def project do
     [
-      app: :backend,
+      app: :roon_backend,
       version: "0.1.0",
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
