@@ -23,7 +23,6 @@ defmodule RoonBackend.MixProject do
   defp deps do
     [
       {:mint_web_socket, "~> 1.0"},
-      {:jason, "~> 1.4"}
     ]
   end
 end

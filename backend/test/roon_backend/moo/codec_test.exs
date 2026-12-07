@@ -5,7 +5,7 @@ defmodule RoonBackend.Moo.CodecTest do
 
   test "encodes MOO/1 frames with LF line endings and UTF-8 byte length" do
     # "äöüß" is 7 bytes in UTF-8 (2 + 2 + 2 + 1), not 4 characters
-    body = Jason.encode!(%{title: "äöüß"})
+    body = JSON.encode!(%{title: "äöüß"})
     frame = Codec.encode("REQUEST", "com.roonlabs.registry:1/register", 1, "application/json", body)
 
     assert String.starts_with?(

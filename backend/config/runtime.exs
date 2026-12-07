@@ -7,7 +7,7 @@ config =
   %{"host" => host, "port" => port, "path" => path} =
   case File.read(config_path) do
     {:ok, raw} ->
-      case Jason.decode(raw) do
+      case JSON.decode(raw) do
         {:ok, map} when is_map(map) -> map
         _ -> %{}
       end
@@ -20,7 +20,7 @@ registration =
   %{"coreId" => core_id, "token" => token} =
   case File.read(registration_path) do
     {:ok, raw} ->
-      case Jason.decode(raw) do
+      case JSON.decode(raw) do
         {:ok, map} when is_map(map) -> map
         _ -> %{}
       end
@@ -35,3 +35,5 @@ config :roon_backend, RoonBackend.Server,
   path: path,
   core_id: core_id,
   token: token
+
+config :roon_backend, RoonBackend.Server.Registration, registration_path: registration_path
