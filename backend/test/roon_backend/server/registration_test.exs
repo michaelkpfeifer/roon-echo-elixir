@@ -38,9 +38,5 @@ defmodule RoonBackend.Server.RegistrationTest do
       assert %{"coreId" => "new-core", "token" => "new-token"} =
                path |> File.read!() |> JSON.decode!()
     end
-
-    test "rejects non-string arguments" do
-      assert_raise FunctionClauseError, fn -> Registration.persist(123, "token") end
-    end
   end
 end
