@@ -21,6 +21,7 @@ defmodule RoonBackend.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:mint_web_socket, "~> 1.0"},
       {:jason, "~> 1.4"}
     ]
