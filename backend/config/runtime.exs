@@ -22,11 +22,11 @@ registration =
     {:ok, raw} ->
       case JSON.decode(raw) do
         {:ok, map} when is_map(map) -> map
-        _ -> %{}
+        _ -> %{"coreId" => nil, "token" => nil}
       end
 
     {:error, _} ->
-      %{}
+      %{"coreId" => nil, "token" => nil}
   end
 
 config :roon_backend, RoonBackend.Server,
