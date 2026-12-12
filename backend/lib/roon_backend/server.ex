@@ -2,6 +2,7 @@ defmodule RoonBackend.Server do
   use GenServer
 
   alias RoonBackend.Moo.Codec
+  alias RoonBackend.Moo.Protocol
   alias RoonBackend.Server.Registration
 
   def start_link(opts) do
@@ -157,40 +158,8 @@ defmodule RoonBackend.Server do
   end
 
   defp send_register(state) do
-    payload =
-      %{
-        extension_id: "org.roon-echo-elixir",
-        display_name: "Roon Echo Elixir",
-        display_version: "0.0.0",
-        publisher: "Michael Pfeifer",
-        email: "michael.k.pfeifer@googlemail.com",
-        required_services: ["com.roonlabs.transport:2", "com.roonlabs.browse:1"],
-        optional_services: [],
-        provided_services: [
-          "com.roonlabs.ping:1",
-          "com.roonlabs.status:1"
-        ]
-      }
-      |> maybe_put_token(state.token)
-
-    frame =
-      Codec.encode(
-        "REQUEST",
-        "com.roonlabs.registry:1/register",
-        1,
-        "application/json",
-        JSON.encode!(payload)
-      )
-
+    frame = Protocol.register_frame(state.token)
     send_ws_frame(state, {:binary, frame})
-  end
-
-  defp maybe_put_token(map, token) when is_binary(token) and token != "" do
-    Map.put(map, :token, token)
-  end
-
-  defp maybe_put_token(map, _token) do
-    map
   end
 
   defp send_ws_frame(%{conn: conn, ref: ref, websocket: ws} = state, frame) when not is_nil(ws) do
