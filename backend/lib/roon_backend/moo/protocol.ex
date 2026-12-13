@@ -51,9 +51,8 @@ defmodule RoonBackend.Moo.Protocol do
           | {:json_decode_error, term()}
   def classify_frame(payload) when is_binary(payload) do
     case Codec.decode(payload) do
-      {:ok, %{verb: "REQUEST", target: @ping_target, headers: headers}} ->
-        req_id = Map.get(headers, "request-id") || "0"
-        {:ping, req_id}
+      {:ok, %{verb: "REQUEST", target: @ping_target, headers: %{"request-id" => request_id}}} ->
+        {:ping, request_id}
 
       {:ok,
        %{

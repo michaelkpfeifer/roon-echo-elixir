@@ -62,12 +62,6 @@ defmodule RoonBackend.Moo.ProtocolTest do
     assert {:ping, "9"} = Protocol.classify_frame(raw)
   end
 
-  test "defaults ping request id to \"0\" when header is missing" do
-    raw = "MOO/1 REQUEST com.roonlabs.ping:1/ping\nContent-Length: 0\n\n"
-
-    assert {:ping, "0"} = Protocol.classify_frame(raw)
-  end
-
   test "classifies CONTINUE Registered frame with valid code_id and token" do
     body = JSON.encode!(%{"core_id" => "core-1", "token" => "secret-token"})
 
