@@ -149,6 +149,7 @@ defmodule RoonBackend.Server do
   end
 
   defp handle_frame(_frame, state) do
+    IO.inspect(frame, label: "*** Unexpected Roon core websocket frame")
     state
   end
 
