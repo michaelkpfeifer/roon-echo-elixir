@@ -1,7 +1,6 @@
 defmodule RoonBackend.Server do
   use GenServer
 
-  alias RoonBackend.Moo.Codec
   alias RoonBackend.Moo.Protocol
   alias RoonBackend.Server.Registration
 
@@ -114,38 +113,34 @@ defmodule RoonBackend.Server do
   end
 
   defp handle_frame({:binary, payload}, state) do
-    case Codec.decode(payload) do
-      {:ok, %{verb: "REQUEST", target: "com.roonlabs.ping:1/ping", headers: headers}} ->
-        req_id = Map.get(headers, "Request-Id") || Map.get(headers, "request-id") || "0"
-        reply = Codec.encode("COMPLETE", "Success", req_id, "application/json", "")
-        send_ws_frame(state, {:binary, reply})
+    classification = Protocol.classify_frame(payload)
 
-      {:ok,
-       %{verb: "CONTINUE", target: "Registered", headers: %{"Request-Id" => "1"}, body: body}} ->
-        case JSON.decode(body) do
-          {:ok, %{"core_id" => core_id, "token" => token} = info}
-          when is_binary(token) and token != "" ->
-            Registration.persist(core_id, token)
-            %{state | token: token, core_id: info["core_id"]}
+    case classification do
+      {:ping, request_id} ->
+        send_ws_frame(state, {:binary, Protocol.build_ping_reply_frame(request_id)})
 
-          _ ->
-            state
+      {:registration_data, %{"core_id" => core_id, "token" => token}} ->
+        if state.core_id == nil or state.token == nil do
+          Registration.persist(core_id, token)
+          %{state | core_id: core_id, token: token}
+        else
+          state
         end
 
-      {:ok, %{verb: "COMPLETE", headers: %{"Request-Id" => "1"}}} ->
+      :registered ->
         %{state | registered?: true}
 
-      {:ok, _other} ->
+      {:other, _map} ->
         state
 
-      {:error, reason} ->
+      {:moo_decode_error, reason} ->
         IO.inspect(reason, label: "*** Roon core MOO/1 decode error")
         state
-    end
-  end
 
-  defp handle_frame({:ping, data}, state) do
-    send_ws_frame(state, {:pong, data})
+      {:json_decode_error, reason} ->
+        IO.inspect(reason, label: "*** Roon core JavaScript decode error")
+        state
+    end
   end
 
   defp handle_frame({:close, code, reason}, state) do
@@ -158,7 +153,7 @@ defmodule RoonBackend.Server do
   end
 
   defp send_register(state) do
-    frame = Protocol.register_frame(state.token)
+    frame = Protocol.build_register_frame(state.token)
     send_ws_frame(state, {:binary, frame})
   end
 
