@@ -69,6 +69,9 @@ defmodule RoonBackend.Moo.Protocol do
 
           {:error, reason} ->
             {:json_decode_error, reason}
+
+          other ->
+            {:other, %{verb: "CONTINUE", target: "Registered", decoded_body: other}}
         end
 
       {:ok, %{verb: "COMPLETE", headers: %{"Request-Id" => @register_request_id}}} ->
