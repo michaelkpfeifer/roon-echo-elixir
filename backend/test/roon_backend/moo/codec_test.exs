@@ -27,7 +27,7 @@ defmodule RoonBackend.Moo.CodecTest do
     assert {:ok, frame} = Codec.decode(raw)
     assert frame.verb == "REQUEST"
     assert frame.target == "com.roonlabs.ping:1/ping"
-    assert frame.headers["Request-Id"] == "42"
+    assert frame.headers["request-id"] == "42"
     assert frame.body == ""
   end
 
@@ -42,10 +42,10 @@ defmodule RoonBackend.Moo.CodecTest do
   end
 
   test "ignores incomplete header pairs" do
-    raw = "MOO/1 REQUEST com.roonlabs.ping:1/ping\nLogging: quiet\nRequest-Id: 42\nType\n\n"
+    raw = "MOO/1 REQUEST com.roonlabs.ping:1/ping\nLogging: quiet\nrequest-id: 42\nType\n\n"
 
     assert {:ok, frame} = Codec.decode(raw)
-    assert frame.headers == %{"Logging" => "quiet", "Request-Id" => "42"}
+    assert frame.headers == %{"logging" => "quiet", "request-id" => "42"}
   end
 
   test "returns :malformed_frame when header block has no non-empty lines" do

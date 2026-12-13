@@ -64,7 +64,8 @@ defmodule RoonBackend.Moo.Codec do
     Enum.reduce(lines, %{}, fn line, acc ->
       case String.split(line, ":", parts: 2) do
         [key, value] ->
-          Map.put(acc, String.trim(key), String.trim(value))
+          normalized_key = key |> String.trim() |> String.downcase()
+          Map.put(acc, normalized_key, String.trim(value))
 
         _ ->
           acc

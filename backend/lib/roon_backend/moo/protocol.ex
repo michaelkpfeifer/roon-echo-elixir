@@ -52,14 +52,14 @@ defmodule RoonBackend.Moo.Protocol do
   def classify_frame(payload) when is_binary(payload) do
     case Codec.decode(payload) do
       {:ok, %{verb: "REQUEST", target: @ping_target, headers: headers}} ->
-        req_id = Map.get(headers, "Request-Id") || Map.get(headers, "request-id") || "0"
+        req_id = Map.get(headers, "request-id") || "0"
         {:ping, req_id}
 
       {:ok,
        %{
          verb: "CONTINUE",
          target: "Registered",
-         headers: %{"Request-Id" => @register_request_id},
+         headers: %{"request-id" => @register_request_id},
          body: body
        }} ->
         case JSON.decode(body) do
@@ -74,7 +74,7 @@ defmodule RoonBackend.Moo.Protocol do
             {:other, %{verb: "CONTINUE", target: "Registered", decoded_body: other}}
         end
 
-      {:ok, %{verb: "COMPLETE", headers: %{"Request-Id" => @register_request_id}}} ->
+      {:ok, %{verb: "COMPLETE", headers: %{"request-id" => @register_request_id}}} ->
         :registered
 
       {:ok, decoded} ->

@@ -10,8 +10,8 @@ defmodule RoonBackend.Moo.ProtocolTest do
 
       assert {:ok, %{verb: "REQUEST", headers: headers, body: body}} = Codec.decode(raw)
 
-      assert headers["Request-Id"] == "1"
-      assert headers["Content-Type"] == "application/json"
+      assert headers["request-id"] == "1"
+      assert headers["content-type"] == "application/json"
 
       decoded_body = JSON.decode!(body)
       assert decoded_body["extension_id"] == "org.roon-echo-elixir"
@@ -43,8 +43,8 @@ defmodule RoonBackend.Moo.ProtocolTest do
       assert {:ok, %{verb: "COMPLETE", target: "Success", headers: headers, body: ""}} =
                Codec.decode(raw)
 
-      assert headers["Request-Id"] == "42"
-      assert headers["Content-Type"] == "application/json"
+      assert headers["request-id"] == "42"
+      assert headers["content-type"] == "application/json"
     end
   end
 
