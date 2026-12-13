@@ -120,7 +120,7 @@ defmodule RoonBackend.Server do
         send_ws_frame(state, {:binary, Protocol.build_ping_reply_frame(request_id)})
 
       {:registration_data, %{"core_id" => core_id, "token" => token}} ->
-        if state.core_id == nil or state.token == nil do
+        if state.core_id != core_id or state.token != token do
           Registration.persist(core_id, token)
           %{state | core_id: core_id, token: token}
         else
