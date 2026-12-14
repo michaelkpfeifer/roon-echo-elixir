@@ -28,6 +28,7 @@ defmodule RoonBackend.MixProject do
   # Run "mix help compile.app" to learn about applications.
   def application do
     [
+      mod: {RoonBackend.Application, []},
       extra_applications: [:logger]
     ]
   end
@@ -38,7 +39,6 @@ defmodule RoonBackend.MixProject do
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:excoveralls, "~> 0.18", only: :test},
       {:mint_web_socket, "~> 1.0"},
-      {:jason, "~> 1.4"}
     ]
   end
 end

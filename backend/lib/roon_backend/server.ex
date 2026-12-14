@@ -1,0 +1,140 @@
+defmodule RoonBackend.Server do
+  use GenServer
+
+  alias RoonBackend.Moo.Protocol
+  alias RoonBackend.Server.{Registration, Socket}
+
+  def start_link(opts) do
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  end
+
+  @impl true
+  def init(opts) do
+    host = Keyword.fetch!(opts, :host)
+    port = Keyword.fetch!(opts, :port)
+    path = Keyword.fetch!(opts, :path)
+    core_id = Keyword.fetch!(opts, :core_id)
+    token = Keyword.fetch!(opts, :token)
+
+    {:ok, socket} = Socket.connect(host, port, path)
+
+    state = %{
+      socket: socket,
+      core_id: core_id,
+      token: token,
+      registered?: false
+    }
+
+    {:ok, state}
+  end
+
+  @impl true
+  def handle_info({:tcp, _socket, _data} = msg, state) do
+    handle_socket_msg(msg, state)
+  end
+
+  def handle_info({:tcp_closed, _socket} = msg, state) do
+    handle_socket_msg(msg, state)
+  end
+
+  def handle_info({:tcp_error, _socket, _reason} = msg, state) do
+    handle_socket_msg(msg, state)
+  end
+
+  def handle_info(other, state) do
+    IO.inspect(other, label: "*** Unexpected Roon core message")
+    {:noreply, state}
+  end
+
+  defp handle_socket_msg(msg, state) do
+    was_connected? = not is_nil(state.socket.websocket)
+
+    case Socket.handle_event(state.socket, msg) do
+      {:ok, socket, frames} ->
+        state = %{state | socket: socket}
+        just_upgraded? = not was_connected? and not is_nil(socket.websocket)
+
+        state =
+          if just_upgraded? do
+            send_register(%{state | registered?: false})
+          else
+            state
+          end
+
+        {:noreply, Enum.reduce(frames, state, &handle_frame/2)}
+
+      {:closed, socket} ->
+        {:stop, :normal, %{state | socket: socket, registered?: false}}
+
+      {:error, {:upgrade_failed, reason}, socket} ->
+        IO.inspect(reason, label: "*** Websocket upgrade error")
+        {:stop, {:shutdown, reason}, %{state | socket: socket}}
+
+      {:error, reason, socket} ->
+        IO.inspect(reason, label: "*** Roon core socket error")
+        {:noreply, %{state | socket: socket}}
+
+      :ignore ->
+        {:noreply, state}
+    end
+  end
+
+  defp handle_frame({:binary, payload}, state) do
+    case Protocol.classify_frame(payload) do
+      {:ping, request_id} ->
+        send_ws_frame(state, {:binary, Protocol.build_ping_reply_frame(request_id)})
+
+      {:registration_data, %{"core_id" => core_id, "token" => token}} ->
+        maybe_persist_registration(state, core_id, token)
+
+      :registered ->
+        %{state | registered?: true}
+
+      {:other, _map} ->
+        state
+
+      {:moo_decode_error, reason} ->
+        IO.inspect(reason, label: "*** Roon core MOO/1 decode error")
+        state
+
+      {:json_decode_error, reason} ->
+        IO.inspect(reason, label: "*** Roon core JavaScript decode error")
+        state
+    end
+  end
+
+  defp handle_frame({:close, code, reason}, state) do
+    IO.inspect({code, reason}, label: "*** Roon core connection termination")
+    %{state | registered?: false, socket: %{state.socket | websocket: nil}}
+  end
+
+  defp handle_frame(frame, state) do
+    IO.inspect(frame, label: "*** Unexpected Roon core websocket frame")
+    state
+  end
+
+  defp maybe_persist_registration(state, core_id, token) do
+    if state.core_id != core_id or state.token != token do
+      Registration.persist(core_id, token)
+      %{state | core_id: core_id, token: token}
+    else
+      state
+    end
+  end
+
+  defp send_register(state) do
+    frame = Protocol.build_register_frame(state.token)
+    send_ws_frame(state, {:binary, frame})
+  end
+
+  defp send_ws_frame(state, frame) do
+    case Socket.send_frame(state.socket, frame) do
+      {:ok, socket} ->
+        %{state | socket: socket}
+
+      {:error, reason, socket} ->
+        IO.inspect(reason, label: "*** Websocket send error")
+        %{state | socket: socket}
+    end
+  end
+end
