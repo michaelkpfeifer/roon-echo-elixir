@@ -2,7 +2,7 @@ defmodule RoonBackend.Server do
   use GenServer
 
   alias RoonBackend.Moo.Protocol
-  alias RoonBackend.Server.Registration
+  alias RoonBackend.Server.{Registration, Socket}
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -16,19 +16,13 @@ defmodule RoonBackend.Server do
     core_id = Keyword.fetch!(opts, :core_id)
     token = Keyword.fetch!(opts, :token)
 
-    {:ok, conn} = Mint.HTTP.connect(:http, host, port, protocols: [:http1])
-    {:ok, conn, ref} = Mint.WebSocket.upgrade(:ws, conn, path, [])
+    {:ok, socket} = Socket.connect(host, port, path)
 
     state = %{
-      conn: conn,
-      ref: ref,
+      socket: socket,
       core_id: core_id,
       token: token,
-      registered?: false,
-      status: nil,
-      upgrade_headers: [],
-      websocket: nil,
-      stop?: false
+      registered?: false
     }
 
     {:ok, state}
@@ -36,15 +30,15 @@ defmodule RoonBackend.Server do
 
   @impl true
   def handle_info({:tcp, _socket, _data} = msg, state) do
-    handle_net(msg, state)
+    handle_socket_msg(msg, state)
   end
 
   def handle_info({:tcp_closed, _socket} = msg, state) do
-    handle_net(msg, state)
+    handle_socket_msg(msg, state)
   end
 
   def handle_info({:tcp_error, _socket, _reason} = msg, state) do
-    handle_net(msg, state)
+    handle_socket_msg(msg, state)
   end
 
   def handle_info(other, state) do
@@ -52,80 +46,46 @@ defmodule RoonBackend.Server do
     {:noreply, state}
   end
 
-  defp handle_net(msg, state) do
-    case Mint.WebSocket.stream(state.conn, msg) do
-      {:ok, conn, responses} ->
-        state = %{state | conn: conn}
-        next_state = Enum.reduce(responses, state, &handle_response/2)
+  defp handle_socket_msg(msg, state) do
+    was_connected? = not is_nil(state.socket.websocket)
 
-        if next_state.stop? do
-          {:stop, :normal, next_state}
-        else
-          {:noreply, next_state}
-        end
+    case Socket.handle_event(state.socket, msg) do
+      {:ok, socket, frames} ->
+        state = %{state | socket: socket}
+        just_upgraded? = not was_connected? and not is_nil(socket.websocket)
 
-      {:error, _conn, reason, _responses} ->
-        IO.inspect(reason, label: "*** Roon core socket error")
-        {:noreply, state}
+        state =
+          if just_upgraded? do
+            send_register(%{state | registered?: false})
+          else
+            state
+          end
 
-      :unknown ->
-        {:noreply, state}
-    end
-  end
+        {:noreply, Enum.reduce(frames, state, &handle_frame/2)}
 
-  defp handle_response({:done, ref}, %{ref: ref} = state) do
-    status = state.status || 101
+      {:closed, socket} ->
+        {:stop, :normal, %{state | socket: socket, registered?: false}}
 
-    case Mint.WebSocket.new(state.conn, ref, status, state.upgrade_headers) do
-      {:ok, conn, websocket} ->
-        state = %{state | conn: conn, websocket: websocket, registered?: false}
-        send_register(state)
-
-      {:error, _conn, reason} ->
+      {:error, {:upgrade_failed, reason}, socket} ->
         IO.inspect(reason, label: "*** Websocket upgrade error")
-        %{state | stop?: true}
+        {:stop, {:shutdown, reason}, %{state | socket: socket}}
+
+      {:error, reason, socket} ->
+        IO.inspect(reason, label: "*** Roon core socket error")
+        {:noreply, %{state | socket: socket}}
+
+      :ignore ->
+        {:noreply, state}
     end
-  end
-
-  defp handle_response({:headers, ref, headers}, %{ref: ref} = state) do
-    %{state | upgrade_headers: headers}
-  end
-
-  defp handle_response({:status, ref, _status}, %{ref: ref} = state) do
-    state
-  end
-
-  defp handle_response({:data, ref, data}, %{ref: ref, websocket: ws} = state)
-       when not is_nil(ws) do
-    case Mint.WebSocket.decode(ws, data) do
-      {:ok, ws, frames} ->
-        state = %{state | websocket: ws}
-        Enum.reduce(frames, state, &handle_frame/2)
-
-      {:error, _ws, reason} ->
-        IO.inspect(reason, label: "*** Websocket frames decode error")
-        state
-    end
-  end
-
-  defp handle_response(_other, state) do
-    state
   end
 
   defp handle_frame({:binary, payload}, state) do
-    classification = Protocol.classify_frame(payload)
-
-    case classification do
+    case Protocol.classify_frame(payload) do
       {:ping, request_id} ->
         send_ws_frame(state, {:binary, Protocol.build_ping_reply_frame(request_id)})
 
       {:registration_data, %{"core_id" => core_id, "token" => token}} ->
-        if state.core_id != core_id or state.token != token do
-          Registration.persist(core_id, token)
-          %{state | core_id: core_id, token: token}
-        else
-          state
-        end
+        maybe_persist_registration(state, core_id, token)
 
       :registered ->
         %{state | registered?: true}
@@ -145,7 +105,7 @@ defmodule RoonBackend.Server do
 
   defp handle_frame({:close, code, reason}, state) do
     IO.inspect({code, reason}, label: "*** Roon core connection termination")
-    %{state | registered?: false, websocket: nil}
+    %{state | registered?: false, socket: %{state.socket | websocket: nil}}
   end
 
   defp handle_frame(frame, state) do
@@ -153,25 +113,28 @@ defmodule RoonBackend.Server do
     state
   end
 
+  defp maybe_persist_registration(state, core_id, token) do
+    if state.core_id != core_id or state.token != token do
+      Registration.persist(core_id, token)
+      %{state | core_id: core_id, token: token}
+    else
+      state
+    end
+  end
+
   defp send_register(state) do
     frame = Protocol.build_register_frame(state.token)
     send_ws_frame(state, {:binary, frame})
   end
 
-  defp send_ws_frame(%{conn: conn, ref: ref, websocket: ws} = state, frame) when not is_nil(ws) do
-    {:ok, ws, data} = Mint.WebSocket.encode(ws, frame)
+  defp send_ws_frame(state, frame) do
+    case Socket.send_frame(state.socket, frame) do
+      {:ok, socket} ->
+        %{state | socket: socket}
 
-    case Mint.WebSocket.stream_request_body(conn, ref, data) do
-      {:ok, conn} ->
-        %{state | conn: conn, websocket: ws}
-
-      {:error, conn, reason} ->
-        IO.inspect(reason, label: "*** Websocket stream request body error")
-        %{state | conn: conn, websocket: ws}
+      {:error, reason, socket} ->
+        IO.inspect(reason, label: "*** Websocket send error")
+        %{state | socket: socket}
     end
-  end
-
-  defp send_ws_frame(state, _frame) do
-    state
   end
 end
