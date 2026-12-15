@@ -1,6 +1,8 @@
 defmodule RoonBackend.Server do
   use GenServer
 
+  require Logger
+
   alias RoonBackend.Moo.Protocol
   alias RoonBackend.Server.{Registration, Socket}
 
