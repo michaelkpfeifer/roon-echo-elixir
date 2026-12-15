@@ -1,6 +1,8 @@
 defmodule RoonBackend.Server do
   use GenServer
 
+  require Logger
+
   alias RoonBackend.Moo.Protocol
   alias RoonBackend.Server.{Registration, Socket}
 
@@ -42,7 +44,8 @@ defmodule RoonBackend.Server do
   end
 
   def handle_info(other, state) do
-    IO.inspect(other, label: "*** Unexpected Roon core message")
+    Logger.warning("Unexpected message from Roon core received: #{other}")
+
     {:noreply, state}
   end
 
@@ -67,11 +70,13 @@ defmodule RoonBackend.Server do
         {:stop, :normal, %{state | socket: socket, registered?: false}}
 
       {:error, {:upgrade_failed, reason}, socket} ->
-        IO.inspect(reason, label: "*** Websocket upgrade error")
+        Logger.critical("Upgrading WebSocket failed: #{reason}")
+
         {:stop, {:shutdown, reason}, %{state | socket: socket}}
 
       {:error, reason, socket} ->
-        IO.inspect(reason, label: "*** Roon core socket error")
+        Logger.error("Roon core returned an error: #{reason}")
+
         {:noreply, %{state | socket: socket}}
 
       :ignore ->
@@ -85,31 +90,41 @@ defmodule RoonBackend.Server do
         send_ws_frame(state, {:binary, Protocol.build_ping_reply_frame(request_id)})
 
       {:registration_data, %{"core_id" => core_id, "token" => token}} ->
+        Logger.info("Received registration data: #{payload}")
+
         maybe_persist_registration(state, core_id, token)
 
       :registered ->
+        Logger.info("Received registration confirmation: #{payload}")
+
         %{state | registered?: true}
 
       {:other, _map} ->
+        Logger.warning("Received unexpected MOO/1 frame: #{payload}")
+
         state
 
       {:moo_decode_error, reason} ->
-        IO.inspect(reason, label: "*** Roon core MOO/1 decode error")
+        Logger.error("Failed to decode Roon core MOO/1 message: #{reason}")
+
         state
 
       {:json_decode_error, reason} ->
-        IO.inspect(reason, label: "*** Roon core JavaScript decode error")
+        Logger.error("Failed to decode JSON payload in MOO/1 message: #{reason}")
+
         state
     end
   end
 
   defp handle_frame({:close, code, reason}, state) do
-    IO.inspect({code, reason}, label: "*** Roon core connection termination")
+    Logger.critical("Roon core terminated connection: #{reason}, (#{code})")
+
     %{state | registered?: false, socket: %{state.socket | websocket: nil}}
   end
 
   defp handle_frame(frame, state) do
-    IO.inspect(frame, label: "*** Unexpected Roon core websocket frame")
+    Logger.warning("Unexpected frame from Roon core received: #{frame}")
+
     state
   end
 
@@ -133,7 +148,8 @@ defmodule RoonBackend.Server do
         %{state | socket: socket}
 
       {:error, reason, socket} ->
-        IO.inspect(reason, label: "*** Websocket send error")
+        Logger.critical("Failed to send WebSocket frame: #{reason}")
+
         %{state | socket: socket}
     end
   end
