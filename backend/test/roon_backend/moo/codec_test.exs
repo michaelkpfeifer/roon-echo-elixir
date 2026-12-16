@@ -8,7 +8,7 @@ defmodule RoonBackend.Moo.CodecTest do
       body = JSON.encode!(%{title: "äöüß"})
 
       frame =
-        Codec.encode("REQUEST", "com.roonlabs.registry:1/register", 1, "application/json", body)
+        Codec.encode("REQUEST", "com.roonlabs.registry:1/register", "1", "application/json", body)
 
       assert frame ==
                "MOO/1 REQUEST com.roonlabs.registry:1/register\n" <>
@@ -20,7 +20,7 @@ defmodule RoonBackend.Moo.CodecTest do
     end
 
     test "without a body, still produces a complete frame" do
-      assert Codec.encode("REQUEST", "com.roonlabs.ping:1/ping", 3, "application/json", "") ==
+      assert Codec.encode("REQUEST", "com.roonlabs.ping:1/ping", "3", "application/json", "") ==
                "MOO/1 REQUEST com.roonlabs.ping:1/ping\n" <>
                  "Request-Id: 3\n" <>
                  "Content-Length: 0\n" <>
@@ -102,7 +102,7 @@ defmodule RoonBackend.Moo.CodecTest do
 
   test "decode/1 reverses encode/5" do
     body = JSON.encode!(%{"a" => 1})
-    frame = Codec.encode("REQUEST", "svc:1/method", 7, "application/json", body)
+    frame = Codec.encode("REQUEST", "svc:1/method", "7", "application/json", body)
 
     assert {:ok, decoded} = Codec.decode(frame)
     assert decoded.verb == "REQUEST"
