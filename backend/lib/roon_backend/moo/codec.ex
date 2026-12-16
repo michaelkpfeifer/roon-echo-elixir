@@ -18,7 +18,7 @@ defmodule RoonBackend.Moo.Codec do
         }
 
   @spec encode(verb(), target(), request_id(), content_type(), body()) :: binary()
-  def encode(verb, target, request_id, content_type \\ "application/json", body \\ "") do
+  def encode(verb, target, request_id, content_type, body) do
     body_bin = IO.iodata_to_binary(body)
     len = byte_size(body_bin)
 

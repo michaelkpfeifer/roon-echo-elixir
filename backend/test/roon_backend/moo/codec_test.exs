@@ -20,7 +20,7 @@ defmodule RoonBackend.Moo.CodecTest do
     end
 
     test "without a body, still produces a complete frame" do
-      assert Codec.encode("REQUEST", "com.roonlabs.ping:1/ping", 3) ==
+      assert Codec.encode("REQUEST", "com.roonlabs.ping:1/ping", 3, "application/json", "") ==
                "MOO/1 REQUEST com.roonlabs.ping:1/ping\n" <>
                  "Request-Id: 3\n" <>
                  "Content-Length: 0\n" <>
