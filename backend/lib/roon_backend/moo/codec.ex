@@ -5,6 +5,9 @@ defmodule RoonBackend.Moo.Codec do
 
   @type verb :: String.t()
   @type target :: String.t()
+  @type request_id :: String.t()
+  @type content_type :: String.t()
+  @type body :: iodata()
   @type headers :: %{optional(String.t()) => String.t()}
 
   @type frame :: %{
@@ -14,7 +17,7 @@ defmodule RoonBackend.Moo.Codec do
           body: binary()
         }
 
-  @spec encode(verb(), target(), pos_integer(), String.t(), iodata()) :: binary()
+  @spec encode(verb(), target(), request_id(), content_type(), body()) :: binary()
   def encode(verb, target, request_id, content_type \\ "application/json", body \\ "") do
     body_bin = IO.iodata_to_binary(body)
     len = byte_size(body_bin)
