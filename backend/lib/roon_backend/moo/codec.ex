@@ -14,7 +14,7 @@ defmodule RoonBackend.Moo.Codec do
           body: binary()
         }
 
-  @spec encode(verb(), target(), pos_integer() | String.t(), String.t(), iodata()) :: binary()
+  @spec encode(verb(), target(), pos_integer(), String.t(), iodata()) :: binary()
   def encode(verb, target, request_id, content_type \\ "application/json", body \\ "") do
     body_bin = IO.iodata_to_binary(body)
     len = byte_size(body_bin)
@@ -32,7 +32,7 @@ defmodule RoonBackend.Moo.Codec do
 
   @spec decode(binary()) :: {:ok, frame()} | {:error, term()}
   def decode(raw) when is_binary(raw) do
-    with [header_block, body] <- split_header_and_body(raw),
+    with {:ok, header_block, body} <- split_header_and_body(raw),
          [start_line | header_lines] <- String.split(header_block, ["\r\n", "\n"], trim: true),
          {:ok, verb, target} <- parse_start_line(start_line) do
       headers = parse_headers(header_lines)
@@ -45,7 +45,7 @@ defmodule RoonBackend.Moo.Codec do
 
   defp split_header_and_body(raw) do
     case :binary.split(raw, ["\r\n\r\n", "\n\n"]) do
-      [header_block, body] -> [header_block, body]
+      [header_block, body] -> {:ok, header_block, body}
       [_only_headers] -> {:error, :missing_body_separator}
     end
   end
