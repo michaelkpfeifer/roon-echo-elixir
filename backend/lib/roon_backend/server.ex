@@ -89,15 +89,10 @@ defmodule RoonBackend.Server do
       {:ping, request_id} ->
         send_ws_frame(state, {:binary, Protocol.build_ping_reply_frame(request_id)})
 
-      {:registration_data, %{"core_id" => core_id, "token" => token}} ->
+      {:registered, %{"core_id" => core_id, "token" => token}} ->
         Logger.info("Received registration data: #{payload}")
 
         maybe_persist_registration(state, core_id, token)
-
-      :registered ->
-        Logger.info("Received registration confirmation: #{payload}")
-
-        %{state | registered?: true}
 
       {:other, _map} ->
         Logger.warning("Received unexpected MOO/1 frame: #{payload}")
@@ -131,7 +126,7 @@ defmodule RoonBackend.Server do
   defp maybe_persist_registration(state, core_id, token) do
     if state.core_id != core_id or state.token != token do
       Registration.persist(core_id, token)
-      %{state | core_id: core_id, token: token}
+      %{state | core_id: core_id, token: token, registered?: true}
     else
       state
     end

@@ -4,18 +4,32 @@ defmodule RoonBackend.Moo.ProtocolTest do
   alias RoonBackend.Moo.Codec
   alias RoonBackend.Moo.Protocol
 
-  describe "bulid_register_frame/1" do
+  describe "build_register_frame/1" do
     test "omits token when token is nil" do
       raw = Protocol.build_register_frame(nil)
 
-      assert {:ok, %{verb: "REQUEST", headers: headers, body: body}} = Codec.decode(raw)
+      assert {:ok,
+              %{
+                verb: "REQUEST",
+                target: "com.roonlabs.registry:1/register",
+                headers: headers,
+                body: body
+              }} = Codec.decode(raw)
 
       assert headers["request-id"] == "1"
       assert headers["content-type"] == "application/json"
 
       decoded_body = JSON.decode!(body)
+
       assert decoded_body["extension_id"] == "org.roon-echo-elixir"
       assert decoded_body["display_name"] == "Roon Echo Elixir"
+
+      assert decoded_body["required_services"] == [
+               "com.roonlabs.transport:2",
+               "com.roonlabs.browse:1"
+             ]
+
+      assert decoded_body["provided_services"] == ["com.roonlabs.ping:1"]
       refute Map.has_key?(decoded_body, "token")
     end
 
@@ -49,66 +63,111 @@ defmodule RoonBackend.Moo.ProtocolTest do
   end
 
   describe "classify_frame/1" do
-    test "classifies ping request with Request-Id" do
-      raw = Codec.encode("REQUEST", "com.roonlabs.ping:1/ping", "7", "application/json", "")
+    test "a ping Request with a Request-Id is a ping" do
+      raw = "MOO/1 REQUEST com.roonlabs.ping:1/ping\nRequest-Id: 7\n\n"
 
       assert {:ping, "7"} = Protocol.classify_frame(raw)
     end
-  end
 
-  test "classifies ping request with lowercase request-id header" do
-    raw = "MOO/1 REQUEST com.roonlabs.ping:1/ping\nrequest-id: 9\nContent-Length: 0\n\n"
+    test "a ping Request with a lowercase request-id header is a ping" do
+      raw = "MOO/1 REQUEST com.roonlabs.ping:1/ping\nrequest-id: 9\nContent-Length: 0\n\n"
 
-    assert {:ping, "9"} = Protocol.classify_frame(raw)
-  end
-
-  test "classifies CONTINUE Registered frame with valid code_id and token" do
-    body = JSON.encode!(%{"core_id" => "core-1", "token" => "secret-token"})
-
-    raw =
-      Codec.encode("CONTINUE", "Registered", "1", "application/json", body)
-
-    assert {:registration_data, %{"core_id" => "core-1", "token" => "secret-token"}} =
-             Protocol.classify_frame(raw)
-  end
-
-  test "returns :json_decode_error on CONTINUE Registered with invalid JSON body" do
-    raw = Codec.encode("CONTINUE", "Registered", "1", "application/json", "{not-json")
-
-    assert {:json_decode_error, _reason} = Protocol.classify_frame(raw)
-  end
-
-  test "returns :other on CONTINUE Registered with valid JSON missing core_id or token" do
-    for payload <- [
-          %{"core_id" => "core-1"},
-          %{"token" => "secret-token"},
-          %{"core_id" => "", "token" => "secret-token"},
-          %{"core_id" => "core-1", "token" => ""},
-          %{"core_id" => nil, "token" => "secret-token"},
-          %{"core_id" => "core-1", "token" => nil}
-        ] do
-      body = JSON.encode!(payload)
-      raw = Codec.encode("CONTINUE", "Registered", "1", "application/json", body)
-
-      assert {:other, _other} = Protocol.classify_frame(raw)
+      assert {:ping, "9"} = Protocol.classify_frame(raw)
     end
-  end
 
-  test "classifies COMPLETE frame for registration request id 1 as :registered" do
-    raw = Codec.encode("COMPLETE", "Success", "1", "application/json", "")
+    test "a ping REQUEST with Request-Id 1 is a ping, not a registration" do
+      raw = "MOO/1 REQUEST com.roonlabs.ping:1/ping\nRequest-Id: 1\n\n"
 
-    assert :registered = Protocol.classify_frame(raw)
-  end
+      assert {:ping, "1"} = Protocol.classify_frame(raw)
+    end
 
-  test "classifies other valid MOO/1 frames as :other" do
-    raw = Codec.encode("COMPLETE", "Success", "2", "application/json", "")
+    test "a ping REQUEST without a Request-Id is :other" do
+      raw = "MOO/1 REQUEST com.roonlabs.ping:1/ping\n\n"
 
-    assert {:other, %{verb: "COMPLETE", target: "Success", body: ""}} =
-             Protocol.classify_frame(raw)
-  end
+      assert {:other, %{target: "com.roonlabs.ping:1/ping"}} = Protocol.classify_frame(raw)
+    end
 
-  test "returns :moo_decode_error when MOO/1 decoding fails" do
-    assert {:moo_decode_error, {:invalid_start_line, "BAD"}} =
-             Protocol.classify_frame("BAD\n\n")
+    test "CONTINUE Registered frame with valid core_id and token sends back registration data" do
+      body = JSON.encode!(%{"core_id" => "core-1", "token" => "secret-token"})
+
+      raw =
+        "MOO/1 CONTINUE Registered\nRequest-Id: 1\n\n" <> body
+
+      assert {:registered, %{"core_id" => "core-1", "token" => "secret-token"}} =
+               Protocol.classify_frame(raw)
+    end
+
+    test "CONTINUE Registered for a different Request-Id is :other" do
+      body = JSON.encode!(%{"core_id" => "c", "token" => "t"})
+      raw = "MOO/1 CONTINUE Registered\nRequest-Id: 2\n\n" <> body
+
+      assert {:other, _} = Protocol.classify_frame(raw)
+    end
+
+    test "CONTINUE Registered with invalid JSON body is a :json_decode_error" do
+      raw = "MOO/1 CONTINUE Registered\nRequest-Id: 1\n\n{not-json"
+
+      assert {:json_decode_error, _reason} = Protocol.classify_frame(raw)
+    end
+
+    test "CONTINUE Registered with valid JSON missing core_id or token is :other" do
+      for payload <- [
+            %{"core_id" => "core-1"},
+            %{"token" => "secret-token"},
+            %{"core_id" => "", "token" => "secret-token"},
+            %{"core_id" => "core-1", "token" => ""},
+            %{"core_id" => nil, "token" => "secret-token"},
+            %{"core_id" => "core-1", "token" => nil}
+          ] do
+        body = JSON.encode!(payload)
+        raw = "MOO/1 CONTINUE Registered\nRequest-Id: 1\n\n" <> body
+
+        assert {:other, _other} = Protocol.classify_frame(raw)
+      end
+    end
+
+    test "CONTINUE Registered with a non-object JSON body is :other" do
+      raw = "MOO/1 CONTINUE Registered\nRequest-Id: 1\n\n[1,2,3]"
+
+      assert {:other, %{target: "Registered"}} = Protocol.classify_frame(raw)
+    end
+
+    test "COMPLETE Success with Request-Id 1 is not treated as the registration" do
+      raw = "MOO/1 COMPLETE Success\nRequest-Id: 1\n\n"
+
+      assert {:other, %{target: "Success"}} = Protocol.classify_frame(raw)
+    end
+
+    test "classifies other valid MOO/1 frames as :other" do
+      raw = "MOO/1 COMPLETE Success\nRequest-Id: 2\n\n"
+
+      assert {:other, %{verb: "COMPLETE", target: "Success", body: ""}} =
+               Protocol.classify_frame(raw)
+    end
+
+    test "returns :moo_decode_error when MOO/1 decoding fails" do
+      assert {:moo_decode_error, {:invalid_start_line, "BAD"}} =
+               Protocol.classify_frame("BAD\n\n")
+    end
+
+    test "classifies a real Registered frame captured from a Roon core" do
+      raw =
+        "MOO/1 CONTINUE Registered\nContent-Type: application/json\nRequest-Id: 1\nContent-Length: 294\n\n" <>
+          ~s|{"core_id":"core-1","display_name":"bruce03","display_version":"2.76 (build 1734) production",| <>
+          ~s|"token":"token-1","provided_services":["com.roonlabs.transport:2","com.roonlabs.browse:1"],| <>
+          ~s|"http_port":9330,"extension_host":"192.168.2.102"}|
+
+      assert {:registered, %{"core_id" => "core-1", "token" => "token-1", "http_port" => 9330}} =
+               Protocol.classify_frame(raw)
+    end
+
+    test "a status subscribe REQUEST from the core is :other, even with Request-Id 1" do
+      raw =
+        "MOO/1 REQUEST com.roonlabs.status:1/subscribe_status\nContent-Type: application/json\n" <>
+          "Request-Id: 1\nContent-Length: 26\n\n" <> ~s({"subscription_key":"113"})
+
+      assert {:other, %{target: "com.roonlabs.status:1/subscribe_status"}} =
+               Protocol.classify_frame(raw)
+    end
   end
 end

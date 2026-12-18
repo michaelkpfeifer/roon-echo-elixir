@@ -20,10 +20,7 @@ defmodule RoonBackend.Moo.Protocol do
         email: "michael.k.pfeifer@googlemail.com",
         required_services: ["com.roonlabs.transport:2", "com.roonlabs.browse:1"],
         optional_services: [],
-        provided_services: [
-          "com.roonlabs.ping:1",
-          "com.roonlabs.status:1"
-        ]
+        provided_services: ["com.roonlabs.ping:1"]
       }
       |> maybe_put_token(token)
       |> JSON.encode!()
@@ -43,44 +40,39 @@ defmodule RoonBackend.Moo.Protocol do
   end
 
   @spec classify_frame(binary()) ::
-          {:ping, String.t()}
-          | {:registration_data, map()}
-          | :registered
-          | {:other, map()}
+          {:ping, binary()}
+          | {:registered, map()}
+          | {:other, Codec.frame()}
           | {:moo_decode_error, term()}
           | {:json_decode_error, term()}
   def classify_frame(payload) when is_binary(payload) do
     case Codec.decode(payload) do
-      {:ok, %{verb: "REQUEST", target: @ping_target, headers: %{"request-id" => request_id}}} ->
-        {:ping, request_id}
+      {:ok, frame} -> classify(frame, Map.get(frame.headers, "request-id"))
+      {:error, reason} -> {:moo_decode_error, reason}
+    end
+  end
 
-      {:ok,
-       %{
-         verb: "CONTINUE",
-         target: "Registered",
-         headers: %{"request-id" => @register_request_id},
-         body: body
-       }} ->
-        case JSON.decode(body) do
-          {:ok, %{"core_id" => core_id, "token" => token} = info}
-          when is_binary(core_id) and core_id != "" and is_binary(token) and token != "" ->
-            {:registration_data, info}
+  defp classify(%{verb: "REQUEST", target: @ping_target}, id) when is_binary(id),
+    do: {:ping, id}
 
-          {:error, reason} ->
-            {:json_decode_error, reason}
+  defp classify(%{verb: "CONTINUE", target: "Registered"} = frame, @register_request_id),
+    do: classify_registered(frame)
 
-          other ->
-            {:other, %{verb: "CONTINUE", target: "Registered", decoded_body: other}}
-        end
+  defp classify(frame, _id) do
+    {:other, frame}
+  end
 
-      {:ok, %{verb: "COMPLETE", headers: %{"request-id" => @register_request_id}}} ->
-        :registered
+  defp classify_registered(%{body: body} = frame) do
+    case JSON.decode(body) do
+      {:ok, %{"core_id" => core_id, "token" => token} = info}
+      when is_binary(core_id) and core_id != "" and is_binary(token) and token != "" ->
+        {:registered, info}
 
-      {:ok, decoded} ->
-        {:other, decoded}
+      {:ok, _other} ->
+        {:other, frame}
 
       {:error, reason} ->
-        {:moo_decode_error, reason}
+        {:json_decode_error, reason}
     end
   end
 
