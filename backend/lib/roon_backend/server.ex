@@ -17,6 +17,7 @@ defmodule RoonBackend.Server do
     path = Keyword.fetch!(opts, :path)
     core_id = Keyword.fetch!(opts, :core_id)
     token = Keyword.fetch!(opts, :token)
+    registration_path = Keyword.fetch!(opts, :registration_path)
 
     {:ok, socket} = Socket.connect(host, port, path)
 
@@ -24,7 +25,8 @@ defmodule RoonBackend.Server do
       socket: socket,
       core_id: core_id,
       token: token,
-      registered?: false
+      registered?: false,
+      registration_path: registration_path
     }
 
     {:ok, state}
@@ -125,7 +127,7 @@ defmodule RoonBackend.Server do
 
   defp maybe_persist_registration(state, core_id, token) do
     if state.core_id != core_id or state.token != token do
-      Registration.persist(core_id, token)
+      Registration.persist(state.registration_path, core_id, token)
       %{state | core_id: core_id, token: token, registered?: true}
     else
       state

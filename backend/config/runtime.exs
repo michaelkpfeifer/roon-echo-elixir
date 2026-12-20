@@ -34,6 +34,7 @@ config :roon_backend, RoonBackend.Server,
   port: port,
   path: path,
   core_id: core_id,
-  token: token
+  token: token,
+  registration_path: registration_path
 
 config :roon_backend, RoonBackend.Server.Registration, registration_path: registration_path
