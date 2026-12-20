@@ -54,6 +54,15 @@ defmodule RoonBackend.Server.Socket do
   defp transport_failure(socket, reason, frames),
     do: {:error, reason, socket, frames}
 
+  defp process_responses(socket, [], acc),
+    do: {:ok, socket, Enum.reverse(acc)}
+
+  defp process_responses(%{ref: ref} = socket, [{:status, ref, status} | rest], acc),
+    do: process_responses(%{socket | status: status}, rest, acc)
+
+  defp process_responses(%{ref: ref} = socket, [{:headers, ref, headers} | rest], acc),
+    do: process_responses(%{socket | upgrade_headers: headers}, rest, acc)
+
   defp process_responses(%{ref: ref, status: nil} = socket, [{:done, ref} | _], acc),
     do: {:error, {:upgrade_failed, :no_status}, socket, Enum.reverse(acc)}
 
@@ -66,6 +75,9 @@ defmodule RoonBackend.Server.Socket do
         {:error, {:upgrade_failed, reason}, %{socket | conn: conn}, Enum.reverse(acc)}
     end
   end
+
+  defp process_responses(%{ref: ref, websocket: nil} = socket, [{:data, ref, _data} | rest], acc),
+    do: process_responses(socket, rest, acc)
 
   defp process_responses(%{ref: ref} = socket, [{:data, ref, data} | rest], acc) do
     case Mint.WebSocket.decode(socket.websocket, data) do
