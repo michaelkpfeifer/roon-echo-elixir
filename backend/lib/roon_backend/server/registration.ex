@@ -1,4 +1,8 @@
 defmodule RoonBackend.Server.Registration do
+  @moduledoc """
+  Reads and writes Roon core registration data.
+  """
+
   @type registration_path :: String.t()
   @type core_id :: String.t()
   @type token :: String.t()

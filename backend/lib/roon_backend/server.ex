@@ -15,11 +15,11 @@ defmodule RoonBackend.Server do
     host = Keyword.fetch!(opts, :host)
     port = Keyword.fetch!(opts, :port)
     path = Keyword.fetch!(opts, :path)
-    core_id = Keyword.fetch!(opts, :core_id)
-    token = Keyword.fetch!(opts, :token)
     registration_path = Keyword.fetch!(opts, :registration_path)
 
     {:ok, socket} = Socket.connect(host, port, path)
+
+    {:ok, %{core_id: core_id, token: token}} = Registration.load(registration_path)
 
     state = %{
       socket: socket,
