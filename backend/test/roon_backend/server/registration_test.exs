@@ -38,4 +38,29 @@ defmodule RoonBackend.Server.RegistrationTest do
                Registration.persist(registration_path, "core-123", "secret-token")
     end
   end
+
+  describe "load/1" do
+    test "reads core_id and token", %{registration_path: registration_path} do
+      assert :ok == Registration.persist(registration_path, "core-123", "secret-token")
+
+      assert {:ok, %{core_id: "core-123", token: "secret-token"}} ==
+               Registration.load(registration_path)
+    end
+
+    test "returns :error if thew registration file does not exist", %{
+      registration_path: registration_path
+    } do
+      assert :ok == Registration.persist(registration_path, "core-123", "secret-token")
+      nonexistent_path = Path.join([Path.dirname(registration_path), "non-existent"])
+
+      assert :error = Registration.load(nonexistent_path)
+    end
+
+    test "returns :error if JSON cannot be decoded", %{registration_path: registration_path} do
+      File.mkdir_p(Path.dirname(registration_path))
+      File.write!(registration_path, "")
+
+      assert :error = Registration.load(registration_path)
+    end
+  end
 end
