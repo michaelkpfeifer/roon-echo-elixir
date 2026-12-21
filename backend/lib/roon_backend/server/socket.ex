@@ -25,8 +25,8 @@ defmodule RoonBackend.Server.Socket do
 
   @spec handle_event(t(), term()) ::
           {:ok, t(), [Mint.WebSocket.frame()]}
-          | {:closed, t()}
-          | {:error, term(), t()}
+          | {:closed, t(), [Mint.WebSocket.frame()]}
+          | {:error, term(), t(), [Mint.WebSocket.frame()]}
           | :ignore
   def handle_event(%__MODULE__{conn: nil}, _msg), do: :ignore
 
@@ -35,78 +35,87 @@ defmodule RoonBackend.Server.Socket do
       {:ok, conn, responses} ->
         process_responses(%{socket | conn: conn}, responses, [])
 
-      {:error, _conn, reason, _responses} ->
-        {:error, reason, socket}
+      {:error, conn, reason, responses} ->
+        socket = %{socket | conn: conn}
+
+        case process_responses(socket, responses, []) do
+          {:ok, socket, frames} -> transport_failure(socket, reason, frames)
+          problem -> problem
+        end
 
       :unknown ->
         :ignore
     end
   end
 
-  @spec send_frame(t(), Mint.WebSocket.frame()) :: {:ok, t()} | {:error, term(), t()}
+  defp transport_failure(socket, %Mint.TransportError{reason: :closed}, frames),
+    do: {:closed, socket, frames}
+
+  defp transport_failure(socket, reason, frames),
+    do: {:error, reason, socket, frames}
+
+  defp process_responses(socket, [], acc),
+    do: {:ok, socket, Enum.reverse(acc)}
+
+  defp process_responses(%{ref: ref} = socket, [{:status, ref, status} | rest], acc),
+    do: process_responses(%{socket | status: status}, rest, acc)
+
+  defp process_responses(%{ref: ref} = socket, [{:headers, ref, headers} | rest], acc),
+    do: process_responses(%{socket | upgrade_headers: headers}, rest, acc)
+
+  defp process_responses(%{ref: ref, status: nil} = socket, [{:done, ref} | _], acc),
+    do: {:error, {:upgrade_failed, :no_status}, socket, Enum.reverse(acc)}
+
+  defp process_responses(%{ref: ref} = socket, [{:done, ref} | rest], acc) do
+    case Mint.WebSocket.new(socket.conn, ref, socket.status, socket.upgrade_headers) do
+      {:ok, conn, ws} ->
+        process_responses(%{socket | conn: conn, websocket: ws}, rest, acc)
+
+      {:error, conn, reason} ->
+        {:error, {:upgrade_failed, reason}, %{socket | conn: conn}, Enum.reverse(acc)}
+    end
+  end
+
+  defp process_responses(%{ref: ref, websocket: nil} = socket, [{:data, ref, _data} | rest], acc),
+    do: process_responses(socket, rest, acc)
+
+  defp process_responses(%{ref: ref} = socket, [{:data, ref, data} | rest], acc) do
+    case Mint.WebSocket.decode(socket.websocket, data) do
+      {:ok, ws, frames} ->
+        socket = %{socket | websocket: ws}
+        acc = Enum.reverse(frames) ++ acc
+
+        if Enum.any?(frames, &match?({:close, _, _}, &1)),
+          do: {:closed, socket, Enum.reverse(acc)},
+          else: process_responses(socket, rest, acc)
+
+      {:error, ws, reason} ->
+        {:error, {:decode_failed, reason}, %{socket | websocket: ws}, Enum.reverse(acc)}
+    end
+  end
+
+  defp process_responses(%{ref: ref} = socket, [{:error, ref, reason} | _], acc),
+    do: {:error, reason, socket, Enum.reverse(acc)}
+
+  defp process_responses(socket, [unexpected | _], acc),
+    do: {:error, {:unexpected_response, unexpected}, socket, Enum.reverse(acc)}
+
   def send_frame(%__MODULE__{websocket: nil} = socket, _frame) do
     {:error, :websocket_not_ready, socket}
   end
 
   def send_frame(%__MODULE__{} = socket, frame) do
-    with {:ok, ws, data} <- Mint.WebSocket.encode(socket.websocket, frame),
-         socket = %{socket | websocket: ws},
-         {:ok, conn} <- Mint.WebSocket.stream_request_body(socket.conn, socket.ref, data) do
-      {:ok, %{socket | conn: conn}}
-    else
-      {:error, %Mint.WebSocket{} = ws, reason} ->
-        {:error, reason, %{socket | websocket: ws}}
+    case Mint.WebSocket.encode(socket.websocket, frame) do
+      {:ok, ws, data} ->
+        socket = %{socket | websocket: ws}
 
-      {:error, conn, reason} ->
-        {:error, reason, %{socket | conn: conn}}
-    end
-  end
-
-  defp process_responses(socket, [], acc_frames) do
-    {:ok, socket, Enum.reverse(acc_frames)}
-  end
-
-  defp process_responses(socket, [{:status, ref, status} | rest], acc_frames)
-       when socket.ref == ref do
-    process_responses(%{socket | status: status}, rest, acc_frames)
-  end
-
-  defp process_responses(socket, [{:headers, ref, headers} | rest], acc_frames)
-       when socket.ref == ref do
-    process_responses(%{socket | upgrade_headers: headers}, rest, acc_frames)
-  end
-
-  defp process_responses(socket, [{:done, ref} | rest], acc_frames)
-       when socket.ref == ref do
-    status = socket.status || 101
-
-    case Mint.WebSocket.new(socket.conn, ref, status, socket.upgrade_headers) do
-      {:ok, conn, ws} ->
-        process_responses(%{socket | conn: conn, websocket: ws}, rest, acc_frames)
-
-      {:error, _conn, reason} ->
-        {:error, {:upgrade_failed, reason}, socket}
-    end
-  end
-
-  defp process_responses(%{websocket: nil} = socket, [{:data, ref, _data} | rest], acc_frames)
-       when socket.ref == ref do
-    process_responses(socket, rest, acc_frames)
-  end
-
-  defp process_responses(socket, [{:data, ref, data} | rest], acc_frames)
-       when socket.ref == ref do
-    case Mint.WebSocket.decode(socket.websocket, data) do
-      {:ok, ws, frames} ->
-        next_socket = %{socket | websocket: ws}
-        process_responses(next_socket, rest, Enum.reverse(frames) ++ acc_frames)
+        case Mint.WebSocket.stream_request_body(socket.conn, socket.ref, data) do
+          {:ok, conn} -> {:ok, %{socket | conn: conn}}
+          {:error, conn, reason} -> {:error, reason, %{socket | conn: conn}}
+        end
 
       {:error, ws, reason} ->
-        {:error, {:decode_failed, reason}, %{socket | websocket: ws}}
+        {:error, reason, %{socket | websocket: ws}}
     end
-  end
-
-  defp process_responses(socket, [_other | rest], acc_frames) do
-    process_responses(socket, rest, acc_frames)
   end
 end

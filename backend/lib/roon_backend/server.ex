@@ -7,7 +7,7 @@ defmodule RoonBackend.Server do
   alias RoonBackend.Server.{Registration, Socket}
 
   def start_link(opts) do
-    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+    GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
 
   @impl true
@@ -15,19 +15,28 @@ defmodule RoonBackend.Server do
     host = Keyword.fetch!(opts, :host)
     port = Keyword.fetch!(opts, :port)
     path = Keyword.fetch!(opts, :path)
-    core_id = Keyword.fetch!(opts, :core_id)
-    token = Keyword.fetch!(opts, :token)
+    registration_path = Keyword.fetch!(opts, :registration_path)
 
-    {:ok, socket} = Socket.connect(host, port, path)
+    {core_id, token} =
+      case Registration.load(registration_path) do
+        {:ok, %{core_id: core_id, token: token}} -> {core_id, token}
+        {:error, _reason} -> {nil, nil}
+      end
 
-    state = %{
-      socket: socket,
-      core_id: core_id,
-      token: token,
-      registered?: false
-    }
+    case Socket.connect(host, port, path) do
+      {:ok, socket} ->
+        {:ok,
+         %{
+           socket: socket,
+           core_id: core_id,
+           token: token,
+           registered?: false,
+           registration_path: registration_path
+         }}
 
-    {:ok, state}
+      {:error, reason} ->
+        {:stop, {:connect_failed, reason}}
+    end
   end
 
   @impl true
@@ -44,8 +53,7 @@ defmodule RoonBackend.Server do
   end
 
   def handle_info(other, state) do
-    Logger.warning("Unexpected message from Roon core received: #{other}")
-
+    Logger.warning("Unexpected message: #{inspect(other)}")
     {:noreply, state}
   end
 
@@ -55,31 +63,27 @@ defmodule RoonBackend.Server do
     case Socket.handle_event(state.socket, msg) do
       {:ok, socket, frames} ->
         state = %{state | socket: socket}
-        just_upgraded? = not was_connected? and not is_nil(socket.websocket)
 
         state =
-          if just_upgraded? do
-            send_register(%{state | registered?: false})
+          if not was_connected? and not is_nil(socket.websocket) do
+            send_register(state)
           else
             state
           end
 
         {:noreply, Enum.reduce(frames, state, &handle_frame/2)}
 
-      {:closed, socket} ->
-        {:stop, :normal, %{state | socket: socket, registered?: false}}
+      {:closed, socket, frames} ->
+        state = Enum.reduce(frames, %{state | socket: socket}, &handle_frame/2)
+        {:stop, {:shutdown, :closed}, %{state | registered?: false}}
 
-      {:error, {:upgrade_failed, reason}, socket} ->
-        Logger.critical("Upgrading WebSocket failed: #{reason}")
-
-        {:stop, {:shutdown, reason}, %{state | socket: socket}}
-
-      {:error, reason, socket} ->
-        Logger.error("Roon core returned an error: #{reason}")
-
-        {:noreply, %{state | socket: socket}}
+      {:error, reason, socket, frames} ->
+        state = Enum.reduce(frames, %{state | socket: socket}, &handle_frame/2)
+        Logger.error("Socket error, reason: #{inspect(reason)}")
+        {:stop, {:shutdown, reason}, %{state | registered?: false}}
 
       :ignore ->
+        Logger.warning("Socket ignored, message: #{inspect(msg)}")
         {:noreply, state}
     end
   end
@@ -89,52 +93,48 @@ defmodule RoonBackend.Server do
       {:ping, request_id} ->
         send_ws_frame(state, {:binary, Protocol.build_ping_reply_frame(request_id)})
 
-      {:registration_data, %{"core_id" => core_id, "token" => token}} ->
-        Logger.info("Received registration data: #{payload}")
-
-        maybe_persist_registration(state, core_id, token)
-
-      :registered ->
-        Logger.info("Received registration confirmation: #{payload}")
-
-        %{state | registered?: true}
+      {:registered, %{"core_id" => core_id, "token" => token}} ->
+        Logger.info("Registered, core ID: #{core_id}")
+        handle_registered(state, core_id, token)
 
       {:other, _map} ->
-        Logger.warning("Received unexpected MOO/1 frame: #{payload}")
-
+        Logger.warning("MOO/1 frame unexpected, payload: #{inspect(payload)}")
         state
 
       {:moo_decode_error, reason} ->
-        Logger.error("Failed to decode Roon core MOO/1 message: #{reason}")
-
+        Logger.error("MOO/1 decoding error: reason: #{inspect(reason)}")
         state
 
       {:json_decode_error, reason} ->
-        Logger.error("Failed to decode JSON payload in MOO/1 message: #{reason}")
-
+        Logger.error("JSON decoding error, reason: #{inspect(reason)}")
         state
     end
   end
 
   defp handle_frame({:close, code, reason}, state) do
-    Logger.critical("Roon core terminated connection: #{reason}, (#{code})")
-
-    %{state | registered?: false, socket: %{state.socket | websocket: nil}}
-  end
-
-  defp handle_frame(frame, state) do
-    Logger.warning("Unexpected frame from Roon core received: #{frame}")
-
+    Logger.warning("Closed connection, reason: #{inspect(reason)} (#{code})")
     state
   end
 
-  defp maybe_persist_registration(state, core_id, token) do
-    if state.core_id != core_id or state.token != token do
-      Registration.persist(core_id, token)
-      %{state | core_id: core_id, token: token}
-    else
-      state
-    end
+  defp handle_frame(frame, state) do
+    Logger.warning("Unexpected frame: #{inspect(frame)}")
+    state
+  end
+
+  defp handle_registered(state, core_id, token) do
+    state =
+      if state.core_id != core_id or state.token != token do
+        case Registration.persist(state.registration_path, core_id, token) do
+          :ok -> :ok
+          {:error, reason} -> Logger.error("Registration error, reason: #{inspect(reason)}")
+        end
+
+        %{state | core_id: core_id, token: token}
+      else
+        state
+      end
+
+    %{state | registered?: true}
   end
 
   defp send_register(state) do
@@ -148,8 +148,7 @@ defmodule RoonBackend.Server do
         %{state | socket: socket}
 
       {:error, reason, socket} ->
-        Logger.critical("Failed to send WebSocket frame: #{reason}")
-
+        Logger.critical("WebSocket send failure, reason: #{reason}")
         %{state | socket: socket}
     end
   end
