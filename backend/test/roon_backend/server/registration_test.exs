@@ -53,7 +53,7 @@ defmodule RoonBackend.Server.RegistrationTest do
       assert :ok == Registration.persist(registration_path, "core-123", "secret-token")
       nonexistent_path = Path.join([Path.dirname(registration_path), "non-existent"])
 
-      assert {:error, :not_found} = Registration.load(nonexistent_path)
+      assert {:error, {:read_failed, :enoent}} = Registration.load(nonexistent_path)
     end
 
     test "returns an error if the data does not have the right shape", %{

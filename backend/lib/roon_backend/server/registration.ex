@@ -19,7 +19,6 @@ defmodule RoonBackend.Server.Registration do
   def load(registration_path) do
     case File.read(registration_path) do
       {:ok, json} -> decode(json)
-      {:error, :enoent} -> {:error, :not_found}
       {:error, reason} -> {:error, {:read_failed, reason}}
     end
   end
