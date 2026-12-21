@@ -44,6 +44,13 @@ defmodule RoonBackend.ServerTest do
     end
   end
 
+  defp unused_port do
+    {:ok, listen} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(listen)
+    :gen_tcp.close(listen)
+    port
+  end
+
   setup %{tmp_dir: tmp_dir} do
     %{
       port: FakeCore.start(),
@@ -151,6 +158,23 @@ defmodule RoonBackend.ServerTest do
 
       assert log =~ "non-existent"
       assert :sys.get_state(server) == before
+    end
+  end
+
+  describe "startup" do
+    test "fails with :connect_failed when the core is unreachable", ctx do
+      Process.flag(:trap_exit, true)
+
+      opts = [
+        host: "127.0.0.1",
+        port: unused_port(),
+        path: "/api",
+        registration_path: ctx.registration_path,
+        name: nil
+      ]
+
+      assert {:error, {:connect_failed, %Mint.TransportError{reason: :econnrefused}}} =
+               Server.start_link(opts)
     end
   end
 end
