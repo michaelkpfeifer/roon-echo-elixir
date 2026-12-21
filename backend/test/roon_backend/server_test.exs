@@ -1,8 +1,10 @@
 defmodule RoonBackend.ServerTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   @moduletag :tmp_dir
-  # @moduletag :capture_log
+  @moduletag :capture_log
 
   alias RoonBackend.{FakeCore, Server}
   alias RoonBackend.Moo.Codec
@@ -85,6 +87,7 @@ defmodule RoonBackend.ServerTest do
 
     test "Registered with an unchanged token still sets registered?", ctx do
       :ok = Registration.persist(ctx.registration_path, "core-1", "same-token")
+
       server = start_server(ctx)
       {core, _register} = await_register()
 
@@ -119,6 +122,35 @@ defmodule RoonBackend.ServerTest do
       send(core, :close)
 
       assert_receive {:DOWN, ^ref, :process, ^server, {:shutdown, :closed}}, 500
+    end
+  end
+
+  describe "warnings and errors" do
+    test "an unexpected request is logged and otherwise ignored", ctx do
+      server = start_server(ctx)
+      {core, _register} = await_register()
+      before = :sys.get_state(server)
+
+      log =
+        capture_log(fn ->
+          send(
+            core,
+            {:push,
+             {:binary,
+              "MOO/1 REQUEST com.roonlabs.non-existent:1/non-existent\nRequest-Id: 10\n\n"}}
+          )
+
+          send(
+            core,
+            {:push, {:binary, "MOO/1 REQUEST com.roonlabs.ping:1/ping\nRequest-Id: 11\n\n"}}
+          )
+
+          assert_receive {:fake_core, :received, {:binary, reply}}, 500
+          assert {:ok, %{headers: %{"request-id" => "11"}}} = Codec.decode(reply)
+        end)
+
+      assert log =~ "non-existent"
+      assert :sys.get_state(server) == before
     end
   end
 end

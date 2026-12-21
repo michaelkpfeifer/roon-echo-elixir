@@ -33,9 +33,17 @@ defmodule RoonBackend.FakeCore do
   end
 
   @impl true
-  def handle_info({:push, frame}, state), do: {:push, frame, state}
-  def handle_info(:close, state), do: {:stop, :normal, state}
-  def handle_info(_other, state), do: {:ok, state}
+  def handle_info({:push, frame}, state) do
+    {:push, frame, state}
+  end
+
+  def handle_info(:close, state) do
+    {:stop, :normal, state}
+  end
+
+  def handle_info(_other, state) do
+    {:ok, state}
+  end
 end
 
 defmodule RoonBackend.FakeCore.Router do
@@ -44,12 +52,16 @@ defmodule RoonBackend.FakeCore.Router do
   import Plug.Conn
 
   @impl true
-  def init(test_pid), do: test_pid
+  def init(test_pid) do
+    test_pid
+  end
 
   @impl true
   def call(%{request_path: "/api"} = conn, test_pid) do
     WebSockAdapter.upgrade(conn, RoonBackend.FakeCore, test_pid, [])
   end
 
-  def call(conn, _test_pid), do: send_resp(conn, 404, "not found")
+  def call(conn, _test_pid) do
+    send_resp(conn, 404, "not found")
+  end
 end
