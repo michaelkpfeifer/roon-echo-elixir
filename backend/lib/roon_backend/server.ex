@@ -4,7 +4,7 @@ defmodule RoonBackend.Server do
   require Logger
 
   alias RoonBackend.Moo.Protocol
-  alias RoonBackend.Server.{Registration, Socket}
+  alias RoonBackend.Server.{Backoff, Registration, Socket}
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -12,31 +12,39 @@ defmodule RoonBackend.Server do
 
   @impl true
   def init(opts) do
-    host = Keyword.fetch!(opts, :host)
-    port = Keyword.fetch!(opts, :port)
-    path = Keyword.fetch!(opts, :path)
     registration_path = Keyword.fetch!(opts, :registration_path)
 
     {core_id, token} =
       case Registration.load(registration_path) do
         {:ok, %{core_id: core_id, token: token}} -> {core_id, token}
-        {:error, _reason} -> {nil, nil}
+        _ -> {nil, nil}
       end
 
-    case Socket.connect(host, port, path) do
-      {:ok, socket} ->
-        {:ok,
-         %{
-           socket: socket,
-           core_id: core_id,
-           token: token,
-           registered?: false,
-           registration_path: registration_path
-         }}
+    state = %{
+      host: Keyword.fetch!(opts, :host),
+      port: Keyword.fetch!(opts, :port),
+      path: Keyword.fetch!(opts, :path),
+      registration_path: registration_path,
+      backoff_base: Keyword.get(opts, :backoff_base, 500),
+      backoff_max: Keyword.get(opts, :backoff_max, 30_000),
+      socket: nil,
+      attempt: 0,
+      core_id: core_id,
+      token: token,
+      registered?: false
+    }
 
-      {:error, reason} ->
-        {:stop, {:connect_failed, reason}}
-    end
+    {:ok, state, {:continue, :connect}}
+  end
+
+  @impl true
+  def handle_continue(:connect, state) do
+    {:noreply, connect(state)}
+  end
+
+  @impl true
+  def handle_info(:connect, state) do
+    {:noreply, connect(state)}
   end
 
   @impl true
@@ -57,6 +65,10 @@ defmodule RoonBackend.Server do
     {:noreply, state}
   end
 
+  defp handle_socket_msg(_msg, %{socket: nil} = state) do
+    {:noreply, state}
+  end
+
   defp handle_socket_msg(msg, state) do
     was_connected? = not is_nil(state.socket.websocket)
 
@@ -65,25 +77,25 @@ defmodule RoonBackend.Server do
         state = %{state | socket: socket}
 
         state =
-          if not was_connected? and not is_nil(socket.websocket) do
-            send_register(state)
-          else
-            state
-          end
+          if not was_connected? and not is_nil(socket.websocket),
+            do: send_register(%{state | attempt: 0}),
+            else: state
 
         {:noreply, Enum.reduce(frames, state, &handle_frame/2)}
 
       {:closed, socket, frames} ->
         state = Enum.reduce(frames, %{state | socket: socket}, &handle_frame/2)
-        {:stop, {:shutdown, :closed}, %{state | registered?: false}}
+        Logger.warning("Connection to Roon core closed")
+        {:noreply, schedule_reconnect(state)}
 
       {:error, reason, socket, frames} ->
         state = Enum.reduce(frames, %{state | socket: socket}, &handle_frame/2)
-        Logger.error("Socket error, reason: #{inspect(reason)}")
-        {:stop, {:shutdown, reason}, %{state | registered?: false}}
+        Logger.error("Socket error: #{inspect(reason)}")
+        Socket.close(state.socket)
+        {:noreply, schedule_reconnect(state)}
 
       :ignore ->
-        Logger.warning("Socket ignored, message: #{inspect(msg)}")
+        Logger.warning("Socket ignored message: #{inspect(msg)}")
         {:noreply, state}
     end
   end
@@ -119,6 +131,29 @@ defmodule RoonBackend.Server do
   defp handle_frame(frame, state) do
     Logger.warning("Unexpected frame: #{inspect(frame)}")
     state
+  end
+
+  defp connect(state) do
+    case Socket.connect(state.host, state.port, state.path) do
+      {:ok, socket} ->
+        %{state | socket: socket}
+
+      {:error, reason} ->
+        Logger.warning("Reconnect to Roon core failed, reason: #{inspect(reason)}")
+        schedule_reconnect(state)
+    end
+  end
+
+  defp schedule_reconnect(state) do
+    delay =
+      state.attempt
+      |> Backoff.delay(state.backoff_base, state.backoff_max)
+      |> Backoff.jitter()
+
+    Logger.info("Reconnecting to Roon core in #{delay} ms (attempt #{state.attempt + 1})")
+    Process.send_after(self(), :connect, delay)
+
+    %{state | socket: nil, registered?: false, attempt: state.attempt + 1}
   end
 
   defp handle_registered(state, core_id, token) do

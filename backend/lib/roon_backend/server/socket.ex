@@ -14,13 +14,30 @@ defmodule RoonBackend.Server.Socket do
           upgrade_headers: Mint.Types.headers()
         }
 
-  @spec connect(String.t(), :inet.port_number(), String.t()) ::
-          {:ok, t()} | {:error, term()}
   def connect(host, port, path) do
-    with {:ok, conn} <- Mint.HTTP.connect(:http, host, port, protocols: [:http1]),
+    with {:ok, conn} <-
+           Mint.HTTP.connect(:http, host, port,
+             protocols: [:http1],
+             transport_opts: [timeout: 5_000]
+           ),
          {:ok, conn, ref} <- Mint.WebSocket.upgrade(:ws, conn, path, []) do
       {:ok, %__MODULE__{conn: conn, ref: ref}}
+    else
+      {:error, conn, reason} ->
+        Mint.HTTP.close(conn)
+        {:error, reason}
+
+      {:error, reason} ->
+        {:error, reason}
     end
+  end
+
+  @spec close(t()) :: :ok
+  def close(%__MODULE__{conn: nil}), do: :ok
+
+  def close(%__MODULE__{conn: conn}) do
+    Mint.HTTP.close(conn)
+    :ok
   end
 
   @spec handle_event(t(), term()) ::
