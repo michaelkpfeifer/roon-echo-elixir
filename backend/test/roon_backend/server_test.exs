@@ -10,14 +10,18 @@ defmodule RoonBackend.ServerTest do
   alias RoonBackend.Moo.Codec
   alias RoonBackend.Server.Registration
 
-  defp start_server(ctx) do
-    opts = [
-      host: "127.0.0.1",
-      port: ctx.port,
-      path: "/api",
-      registration_path: ctx.registration_path,
-      name: nil
-    ]
+  defp start_server(ctx, extra_opts \\ []) do
+    opts =
+      [
+        host: "127.0.0.1",
+        port: ctx.port,
+        path: "/api",
+        registration_path: ctx.registration_path,
+        name: nil,
+        backoff_base: 10,
+        backoff_max: 50
+      ]
+      |> Keyword.merge(extra_opts)
 
     start_supervised!(Supervisor.child_spec({Server, opts}, restart: :temporary))
   end
@@ -120,16 +124,6 @@ defmodule RoonBackend.ServerTest do
       assert {:ok, %{verb: "COMPLETE", target: "Success", headers: %{"request-id" => "2"}}} =
                Codec.decode(reply)
     end
-
-    test "the server stops when the core closes the connection", ctx do
-      server = start_server(ctx)
-      {core, _register} = await_register()
-      ref = Process.monitor(server)
-
-      send(core, :close)
-
-      assert_receive {:DOWN, ^ref, :process, ^server, {:shutdown, :closed}}, 500
-    end
   end
 
   describe "warnings and errors" do
@@ -161,20 +155,37 @@ defmodule RoonBackend.ServerTest do
     end
   end
 
-  describe "startup" do
-    test "fails with :connect_failed when the core is unreachable", ctx do
-      Process.flag(:trap_exit, true)
+  describe "reconnecting" do
+    test "reconnects and registers again after the core closes the connection", ctx do
+      server = start_server(ctx)
+      {core, _register} = await_register()
 
-      opts = [
-        host: "127.0.0.1",
-        port: unused_port(),
-        path: "/api",
-        registration_path: ctx.registration_path,
-        name: nil
-      ]
+      send(core, :close)
 
-      assert {:error, {:connect_failed, %Mint.TransportError{reason: :econnrefused}}} =
-               Server.start_link(opts)
+      assert_receive {:fake_core, :connected, new_core}, 1_000
+      assert new_core != core
+      assert_receive {:fake_core, :received, {:binary, register}}, 1_000
+      assert {:ok, %{target: "com.roonlabs.registry:1/register"}} = Codec.decode(register)
+      assert Process.alive?(server)
+    end
+
+    test "registered? is reset when the connection is lost", ctx do
+      server = start_server(ctx)
+      {core, _register} = await_register()
+      send(core, {:push, registered_frame("core-1", "token-1")})
+      eventually(fn -> :sys.get_state(server).registered? end)
+
+      send(core, :close)
+
+      eventually(fn -> not :sys.get_state(server).registered? end)
+    end
+
+    test "starts and keeps retrying while the core is unreachable", ctx do
+      server = start_server(ctx, port: unused_port())
+
+      assert :sys.get_state(server).socket == nil
+      eventually(fn -> :sys.get_state(server).attempt >= 2 end)
+      assert Process.alive?(server)
     end
   end
 end
