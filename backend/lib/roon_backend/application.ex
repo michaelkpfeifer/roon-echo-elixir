@@ -3,12 +3,13 @@ defmodule RoonBackend.Application do
 
   @impl true
   def start(_type, _args) do
-    roon_opts = Application.get_env(:roon_backend, RoonBackend.Server, [])
-
     children =
-      [{RoonBackend.Server, roon_opts}]
+      if Application.get_env(:roon_backend, :start_server, true) do
+        [{RoonBackend.Server, Application.fetch_env!(:roon_backend, RoonBackend.Server)}]
+      else
+        []
+      end
 
-    opts = [strategy: :one_for_one, name: RoonBackend.Supervisor]
-    Supervisor.start_link(children, opts)
+    Supervisor.start_link(children, strategy: :one_for_one, name: RoonBackend.Supervisor)
   end
 end
