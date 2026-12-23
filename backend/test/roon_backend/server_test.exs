@@ -188,4 +188,10 @@ defmodule RoonBackend.ServerTest do
       assert Process.alive?(server)
     end
   end
+
+  describe "startup" do
+    test "the application does not start a Server in the test environment" do
+      assert Process.whereis(RoonBackend.Server) == nil
+    end
+  end
 end

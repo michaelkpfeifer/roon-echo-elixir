@@ -1,25 +1,18 @@
 import Config
 
-config_path = "config/config.json"
-registration_path = "config/registration.json"
+if config_env() != :test do
+  config_path = System.get_env("ROON_CONFIG_PATH", "config/config.json")
+  registration_path = System.get_env("ROON_REGISTRATION_PATH", "config/registration.json")
 
-config =
-  %{"host" => host, "port" => port, "path" => path} =
-  case File.read(config_path) do
-    {:ok, raw} ->
-      case JSON.decode(raw) do
-        {:ok, map} when is_map(map) -> map
-        _ -> %{}
-      end
+  settings =
+    with {:ok, raw} <- File.read(config_path),
+         {:ok, %{"host" => host, "port" => port, "path" => path}} <- JSON.decode(raw) do
+      [host: host, port: port, path: path]
+    else
+      error -> raise "cannot load #{config_path} (needs host, port, path): #{inspect(error)}"
+    end
 
-    {:error, _} ->
-      %{}
-  end
-
-config :roon_backend, RoonBackend.Server,
-  host: host,
-  port: port,
-  path: path,
-  registration_path: registration_path
-
-config :roon_backend, RoonBackend.Server.Registration, registration_path: registration_path
+  config :roon_backend,
+         RoonBackend.Server,
+         Keyword.put(settings, :registration_path, registration_path)
+end
