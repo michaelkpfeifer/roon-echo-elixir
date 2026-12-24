@@ -87,4 +87,62 @@ defmodule RoonBackend.ZonesTest do
       assert Zones.apply_event(subscribed(), "Changed", %{}) == subscribed()
     end
   end
+
+  describe "real event sequences" do
+    test "grouping adds the combined zone and removes the member zones" do
+      # contains z-node and z-wiim
+      zones = subscribed()
+
+      body = %{
+        "zones_added" => [
+          %{"zone_id" => "z-group", "display_name" => "WiiM + 1", "state" => "stopped"}
+        ],
+        "zones_removed" => ["z-node", "z-wiim"]
+      }
+
+      assert Map.keys(Zones.apply_event(zones, "Changed", body)) == ["z-group"]
+    end
+
+    test "ungrouping restores the member zones and removes the combined zone" do
+      grouped =
+        Zones.apply_event(Zones.new(), "Subscribed", %{
+          "zones" => [%{"zone_id" => "z-group", "state" => "stopped"}]
+        })
+
+      body = %{
+        "zones_added" => [
+          %{"zone_id" => "z-node", "state" => "stopped"},
+          %{"zone_id" => "z-wiim", "state" => "stopped"}
+        ],
+        "zones_removed" => ["z-group"]
+      }
+
+      assert Map.keys(Zones.apply_event(grouped, "Changed", body)) == ["z-node", "z-wiim"]
+    end
+
+    test "pausing replaces the zone, including the seek position in now_playing" do
+      paused = %{
+        @wiim
+        | "state" => "paused",
+          "now_playing" => %{"seek_position" => 65, "length" => 320}
+      }
+
+      zone = Zones.apply_event(subscribed(), "Changed", %{"zones_changed" => [paused]})["z-wiim"]
+
+      assert zone["state"] == "paused"
+      assert zone["now_playing"]["seek_position"] == 65
+    end
+
+    test "a zone without volume or now_playing is stored unchanged" do
+      phone = %{
+        "zone_id" => "z-phone",
+        "outputs" => [%{"output_id" => "o1"}],
+        "state" => "stopped"
+      }
+
+      zones = Zones.apply_event(Zones.new(), "Changed", %{"zones_added" => [phone]})
+
+      assert zones["z-phone"] == phone
+    end
+  end
 end
