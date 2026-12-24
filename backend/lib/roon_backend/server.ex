@@ -5,6 +5,7 @@ defmodule RoonBackend.Server do
 
   alias RoonBackend.Moo.Protocol
   alias RoonBackend.Server.{Backoff, Registration, Socket}
+  alias RoonBackend.Zones
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -31,7 +32,10 @@ defmodule RoonBackend.Server do
       attempt: 0,
       core_id: core_id,
       token: token,
-      registered?: false
+      registered?: false,
+      next_request_id: 2,
+      pending: %{},
+      zones: Zones.new()
     }
 
     {:ok, state, {:continue, :connect}}
@@ -109,6 +113,9 @@ defmodule RoonBackend.Server do
         Logger.info("Registered, core ID: #{core_id}")
         handle_registered(state, core_id, token)
 
+      {:response, id, verb, name, body} ->
+        handle_response(state, id, Map.get(state.pending, id), verb, name, body)
+
       {:other, _map} ->
         Logger.warning("MOO/1 frame unexpected, payload: #{inspect(payload)}")
         state
@@ -153,7 +160,15 @@ defmodule RoonBackend.Server do
     Logger.info("Reconnecting to Roon core in #{delay} ms (attempt #{state.attempt + 1})")
     Process.send_after(self(), :connect, delay)
 
-    %{state | socket: nil, registered?: false, attempt: state.attempt + 1}
+    %{
+      state
+      | socket: nil,
+        registered?: false,
+        attempt: state.attempt + 1,
+        next_request_id: 2,
+        pending: %{},
+        zones: Zones.new()
+    }
   end
 
   defp handle_registered(state, core_id, token) do
@@ -169,7 +184,46 @@ defmodule RoonBackend.Server do
         state
       end
 
-    %{state | registered?: true}
+    state = %{state | registered?: true}
+
+    subscribe_zones(state)
+  end
+
+  defp handle_response(state, _id, :subscribe_zones, "CONTINUE", name, body)
+       when name in ["Subscribed", "Changed"] and is_map(body) do
+    %{state | zones: Zones.apply_event(state.zones, name, body)}
+  end
+
+  defp handle_response(state, id, nil, verb, name, _body) do
+    Logger.warning("Response for unknown request #{id}: #{verb} #{name}")
+    state
+  end
+
+  defp handle_response(state, id, kind, verb, name, body) do
+    Logger.warning("Unexpected #{verb} #{name} for #{inspect(kind)}: #{inspect(body)}")
+
+    if verb == "COMPLETE", do: %{state | pending: Map.delete(state.pending, id)}, else: state
+  end
+
+  defp track_request(state, kind) do
+    id = Integer.to_string(state.next_request_id)
+
+    state = %{
+      state
+      | next_request_id: state.next_request_id + 1,
+        pending: Map.put(state.pending, id, kind)
+    }
+
+    {id, state}
+  end
+
+  defp subscribe_zones(state) do
+    if :subscribe_zones in Map.values(state.pending) do
+      state
+    else
+      {id, state} = track_request(state, :subscribe_zones)
+      send_ws_frame(state, {:binary, Protocol.build_subscribe_zones_frame(id, "zones")})
+    end
   end
 
   defp send_register(state) do
@@ -183,7 +237,7 @@ defmodule RoonBackend.Server do
         %{state | socket: socket}
 
       {:error, reason, socket} ->
-        Logger.critical("WebSocket send failure, reason: #{reason}")
+        Logger.critical("WebSocket send failure, reason: #{inspect(reason)}")
         %{state | socket: socket}
     end
   end

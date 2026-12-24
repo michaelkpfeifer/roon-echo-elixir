@@ -40,6 +40,14 @@ defmodule RoonBackend.ServerTest do
        "Content-Length: #{byte_size(body)}\n\n" <> body}
   end
 
+  defp zones_frame(name, body) do
+    json = JSON.encode!(body)
+
+    {:binary,
+     "MOO/1 CONTINUE #{name}\nContent-Type: application/json\nRequest-Id: 2\n" <>
+       "Content-Length: #{byte_size(json)}\n\n" <> json}
+  end
+
   defp eventually(fun, attempts \\ 50) do
     cond do
       fun.() -> :ok
@@ -123,6 +131,84 @@ defmodule RoonBackend.ServerTest do
 
       assert {:ok, %{verb: "COMPLETE", target: "Success", headers: %{"request-id" => "2"}}} =
                Codec.decode(reply)
+    end
+  end
+
+  describe "zones" do
+    test "subscribes after Registered and stores the snapshot", ctx do
+      server = start_server(ctx)
+      {core, _register} = await_register()
+
+      send(core, {:push, registered_frame("core-1", "token-1")})
+      assert_receive {:fake_core, :received, {:binary, subscribe}}, 500
+
+      assert {:ok,
+              %{
+                target: "com.roonlabs.transport:2/subscribe_zones",
+                headers: %{"request-id" => "2"}
+              }} = Codec.decode(subscribe)
+
+      send(
+        core,
+        {:push,
+         zones_frame("Subscribed", %{"zones" => [%{"zone_id" => "z1", "state" => "stopped"}]})}
+      )
+
+      eventually(fn -> Map.has_key?(:sys.get_state(server).zones, "z1") end)
+    end
+
+    test "a Changed event updates the stored zones", ctx do
+      server = start_server(ctx)
+      {core, _register} = await_register()
+      send(core, {:push, registered_frame("core-1", "token-1")})
+      assert_receive {:fake_core, :received, {:binary, _subscribe}}, 500
+
+      send(
+        core,
+        {:push,
+         zones_frame("Subscribed", %{"zones" => [%{"zone_id" => "z1", "state" => "stopped"}]})}
+      )
+
+      send(
+        core,
+        {:push,
+         zones_frame("Changed", %{"zones_changed" => [%{"zone_id" => "z1", "state" => "playing"}]})}
+      )
+
+      eventually(fn -> :sys.get_state(server).zones["z1"]["state"] == "playing" end)
+    end
+
+    test "a second Registered does not subscribe again", ctx do
+      start_server(ctx)
+      {core, _register} = await_register()
+
+      send(core, {:push, registered_frame("core-1", "token-1")})
+      assert_receive {:fake_core, :received, {:binary, _subscribe}}, 500
+
+      send(core, {:push, registered_frame("core-1", "token-1")})
+      send(core, {:push, {:binary, "MOO/1 REQUEST com.roonlabs.ping:1/ping\nRequest-Id: 9\n\n"}})
+
+      assert_receive {:fake_core, :received, {:binary, reply}}, 500
+      assert {:ok, %{verb: "COMPLETE", headers: %{"request-id" => "9"}}} = Codec.decode(reply)
+    end
+
+    test "after a reconnect the server subscribes again with fresh state", ctx do
+      server = start_server(ctx)
+      {core, _register} = await_register()
+      send(core, {:push, registered_frame("core-1", "token-1")})
+      assert_receive {:fake_core, :received, {:binary, _subscribe}}, 500
+      send(core, {:push, zones_frame("Subscribed", %{"zones" => [%{"zone_id" => "z1"}]})})
+      eventually(fn -> Map.has_key?(:sys.get_state(server).zones, "z1") end)
+
+      send(core, :close)
+
+      assert_receive {:fake_core, :connected, new_core}, 1_000
+      assert_receive {:fake_core, :received, {:binary, _register}}, 1_000
+      assert :sys.get_state(server).zones == %{}
+
+      send(new_core, {:push, registered_frame("core-1", "token-1")})
+      assert_receive {:fake_core, :received, {:binary, subscribe}}, 1_000
+      assert {:ok, %{headers: %{"request-id" => "2"}}} = Codec.decode(subscribe)
     end
   end
 
