@@ -146,33 +146,27 @@ defmodule RoonBackend.ZonesTest do
       assert zones["z-phone"] == phone
     end
 
-    @paused_body "{\"zones_changed\":[{\"zone_id\":\"1601f4f798ff1773c83b77e489eaff98f7f4\",\"display_name\":\"WiiM\",\"outputs\":[{\"output_id\":\"1701f4f798ff1773c83b77e489eaff98f7f4\",\"zone_id\":\"1601f4f798ff1773c83b77e489eaff98f7f4\",\"can_group_with_output_ids\":[\"17010e19bbbbedb74142ab9fcf4ec83f2dbb\",\"17013b5837d2ba31dfcaaf0795cbf6a08681\",\"1701f4f798ff1773c83b77e489eaff98f7f4\"],\"display_name\":\"WiiM\",\"volume\":{\"type\":\"number\",\"min\":0,\"max\":100,\"value\":70,\"step\":1,\"is_muted\":false,\"hard_limit_min\":0,\"hard_limit_max\":100,\"soft_limit\":100},\"source_controls\":[{\"control_key\":\"1\",\"display_name\":\"Linkplay Technology Inc. WiiM Ultra\",\"supports_standby\":true,\"status\":\"selected\"}]}],\"state\":\"paused\",\"is_next_allowed\":true,\"is_previous_allowed\":true,\"is_pause_allowed\":false,\"is_play_allowed\":true,\"is_seek_allowed\":true,\"queue_items_remaining\":5,\"queue_time_remaining\":2017,\"settings\":{\"loop\":\"disabled\",\"shuffle\":false,\"auto_radio\":false},\"now_playing\":{\"seek_position\":65,\"length\":320,\"one_line\":{\"line1\":\"Whisper Dub - K Wata\"},\"two_line\":{\"line1\":\"Whisper Dub\",\"line2\":\"K Wata\"},\"three_line\":{\"line1\":\"Whisper Dub\",\"line2\":\"K Wata\",\"line3\":\"Give U Space\"},\"image_key\":\"2d0b888b92ab72a34e6294b9f381da39\",\"artist_image_keys\":[\"2639a2609f16577fbea335f98084fca9\"]}}]}"
-
     test "a captured zones_changed frame goes through Protocol and Zones" do
-      raw =
-        "MOO/1 CONTINUE Changed\nContent-Type: application/json\nRequest-Id: 2\n\n" <>
-          @paused_body
+      raw = File.read!("test/support/fixtures/roon_backend/zones_changed_paused.moo")
 
       assert {:response, "2", "CONTINUE", "Changed", body} = Protocol.classify_frame(raw)
       zones = Zones.apply_event(Zones.new(), "Changed", body)
 
       assert %{"1601f4f798ff1773c83b77e489eaff98f7f4" => %{"state" => "paused"}} = zones
     end
-  end
 
-  test "a frame with only zones_removed removes just that zone" do
-    raw =
-      "MOO/1 CONTINUE Changed\nContent-Type: application/json\nRequest-Id: 2\nContent-Length: 58\n\n" <>
-        ~s|{"zones_removed":["16017e5b0398784c20a965530ed583cbc594"]}|
+    test "a frame with only zones_removed removes just that zone" do
+      raw = File.read!("test/support/fixtures/roon_backend/zones_removed_only.moo")
 
-    assert {:response, "2", "CONTINUE", "Changed", body} = Protocol.classify_frame(raw)
+      assert {:response, "2", "CONTINUE", "Changed", body} = Protocol.classify_frame(raw)
 
-    phone = %{"zone_id" => "16017e5b0398784c20a965530ed583cbc594", "state" => "stopped"}
-    zones = Zones.apply_event(subscribed(), "Changed", %{"zones_added" => [phone]})
-    assert Map.has_key?(zones, "16017e5b0398784c20a965530ed583cbc594")
+      phone = %{"zone_id" => "16017e5b0398784c20a965530ed583cbc594", "state" => "stopped"}
+      zones = Zones.apply_event(subscribed(), "Changed", %{"zones_added" => [phone]})
+      assert Map.has_key?(zones, "16017e5b0398784c20a965530ed583cbc594")
 
-    zones = Zones.apply_event(zones, "Changed", body)
-    refute Map.has_key?(zones, "16017e5b0398784c20a965530ed583cbc594")
-    assert Map.keys(zones) |> Enum.sort() == ["z-node", "z-wiim"]
+      zones = Zones.apply_event(zones, "Changed", body)
+      refute Map.has_key?(zones, "16017e5b0398784c20a965530ed583cbc594")
+      assert Map.keys(zones) |> Enum.sort() == ["z-node", "z-wiim"]
+    end
   end
 end
