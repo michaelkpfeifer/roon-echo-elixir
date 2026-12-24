@@ -62,6 +62,51 @@ defmodule RoonBackend.Moo.ProtocolTest do
     end
   end
 
+  describe "build_request_frame/2" do
+    test "builds a request frame with the body encoded as JSON when there is something to encode" do
+      frame =
+        Protocol.build_request_frame("10", "com.roonlabs.transport:2/subscribe_zones", %{
+          key: "value"
+        })
+
+      assert "MOO/1 REQUEST com.roonlabs.transport:2/subscribe_zones\n" <>
+               "Request-Id: 10\n" <>
+               "Content-Length: 15\n" <>
+               "Content-Type: application/json\n\n" <> "{\"key\":\"value\"}" ==
+               frame
+    end
+
+    test "builds a request frame with an empty body when there is nothing to encode" do
+      frame = Protocol.build_request_frame("10", "com.roonlabs.transport:2/subscribe_zones")
+
+      assert "MOO/1 REQUEST com.roonlabs.transport:2/subscribe_zones\n" <>
+               "Request-Id: 10\nContent-Length: 0\nContent-Type: application/json\n\n" ==
+               frame
+    end
+  end
+
+  describe "build_subscribe_zones_frame/2" do
+    test "has a well-formed start line" do
+      raw = Protocol.build_subscribe_zones_frame("2", "zones")
+
+      assert String.starts_with?(raw, "MOO/1 REQUEST com.roonlabs.transport:2/subscribe_zones\n")
+    end
+
+    test "builds a subscribe_zones request with the given Request-Id and key" do
+      raw = Protocol.build_subscribe_zones_frame("2", "zones")
+
+      assert {:ok,
+              %{
+                verb: "REQUEST",
+                target: "com.roonlabs.transport:2/subscribe_zones",
+                headers: %{"request-id" => "2"},
+                body: body
+              }} = Codec.decode(raw)
+
+      assert JSON.decode!(body) == %{"subscription_key" => "zones"}
+    end
+  end
+
   describe "classify_frame/1" do
     test "a ping Request with a Request-Id is a ping" do
       raw = "MOO/1 REQUEST com.roonlabs.ping:1/ping\nRequest-Id: 7\n\n"
@@ -95,13 +140,6 @@ defmodule RoonBackend.Moo.ProtocolTest do
 
       assert {:registered, %{"core_id" => "core-1", "token" => "secret-token"}} =
                Protocol.classify_frame(raw)
-    end
-
-    test "CONTINUE Registered for a different Request-Id is :other" do
-      body = JSON.encode!(%{"core_id" => "c", "token" => "t"})
-      raw = "MOO/1 CONTINUE Registered\nRequest-Id: 2\n\n" <> body
-
-      assert {:other, _} = Protocol.classify_frame(raw)
     end
 
     test "CONTINUE Registered with invalid JSON body is a :json_decode_error" do
@@ -139,7 +177,7 @@ defmodule RoonBackend.Moo.ProtocolTest do
     end
 
     test "classifies other valid MOO/1 frames as :other" do
-      raw = "MOO/1 COMPLETE Success\nRequest-Id: 2\n\n"
+      raw = "MOO/1 COMPLETE Success\nRequest-Id: 1\n\n"
 
       assert {:other, %{verb: "COMPLETE", target: "Success", body: ""}} =
                Protocol.classify_frame(raw)
@@ -168,6 +206,42 @@ defmodule RoonBackend.Moo.ProtocolTest do
 
       assert {:other, %{target: "com.roonlabs.status:1/subscribe_status"}} =
                Protocol.classify_frame(raw)
+    end
+  end
+
+  describe "classify_frame/1 for responses" do
+    test "CONTINUE Subscribed with a Request-Id other than 1 is a response" do
+      raw = "MOO/1 CONTINUE Subscribed\nRequest-Id: 2\n\n" <> ~s|{"zones":[]}|
+
+      assert {:response, "2", "CONTINUE", "Subscribed", %{"zones" => []}} =
+               Protocol.classify_frame(raw)
+    end
+
+    test "CONTINUE Changed is a response" do
+      raw = "MOO/1 CONTINUE Changed\nRequest-Id: 2\n\n" <> ~s|{"zones_removed":["z1"]}|
+
+      assert {:response, "2", "CONTINUE", "Changed", %{"zones_removed" => ["z1"]}} =
+               Protocol.classify_frame(raw)
+    end
+
+    test "a response without a body has a nil body" do
+      raw = "MOO/1 COMPLETE Success\nRequest-Id: 5\n\n"
+
+      assert {:response, "5", "COMPLETE", "Success", nil} = Protocol.classify_frame(raw)
+    end
+
+    test "CONTINUE Registered for a different Request-Id is :response" do
+      body = JSON.encode!(%{"core_id" => "core-1", "token" => "token"})
+      raw = "MOO/1 CONTINUE Registered\nRequest-Id: 2\n\n" <> body
+
+      assert {:response, "2", "CONTINUE", "Registered",
+              %{"core_id" => "core-1", "token" => "token"}} = Protocol.classify_frame(raw)
+    end
+
+    test "a response with invalid JSON is a :json_decode_error" do
+      raw = "MOO/1 CONTINUE Changed\nRequest-Id: 2\n\n{nope"
+
+      assert {:json_decode_error, _} = Protocol.classify_frame(raw)
     end
   end
 end

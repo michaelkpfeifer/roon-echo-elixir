@@ -8,6 +8,7 @@ defmodule RoonBackend.Moo.Protocol do
   @register_request_id "1"
   @register_target "com.roonlabs.registry:1/register"
   @ping_target "com.roonlabs.ping:1/ping"
+  @transport "com.roonlabs.transport:2"
 
   @spec build_register_frame(String.t() | nil) :: binary()
   def build_register_frame(token) do
@@ -39,9 +40,29 @@ defmodule RoonBackend.Moo.Protocol do
     Codec.encode("COMPLETE", "Success", request_id, "application/json", "")
   end
 
+  @spec build_request_frame(Codec.request_id(), String.t(), map() | nil) :: binary()
+  def build_request_frame(request_id, target, body \\ nil) do
+    payload =
+      if body do
+        JSON.encode!(body)
+      else
+        ""
+      end
+
+    Codec.encode("REQUEST", target, request_id, "application/json", payload)
+  end
+
+  @spec build_subscribe_zones_frame(Codec.request_id(), String.t()) :: binary()
+  def build_subscribe_zones_frame(request_id, subscription_key) do
+    build_request_frame(request_id, @transport <> "/subscribe_zones", %{
+      subscription_key: subscription_key
+    })
+  end
+
   @spec classify_frame(binary()) ::
           {:ping, binary()}
           | {:registered, map()}
+          | {:response, Codec.request_id(), String.t(), String.t(), term()}
           | {:other, Codec.frame()}
           | {:moo_decode_error, term()}
           | {:json_decode_error, term()}
@@ -58,6 +79,11 @@ defmodule RoonBackend.Moo.Protocol do
   defp classify(%{verb: "CONTINUE", target: "Registered"} = frame, @register_request_id),
     do: classify_registered(frame)
 
+  defp classify(%{verb: verb} = frame, id)
+       when verb in ["CONTINUE", "COMPLETE"] and is_binary(id) and id != @register_request_id do
+    classify_response(frame, id)
+  end
+
   defp classify(frame, _id) do
     {:other, frame}
   end
@@ -73,6 +99,17 @@ defmodule RoonBackend.Moo.Protocol do
 
       {:error, reason} ->
         {:json_decode_error, reason}
+    end
+  end
+
+  defp classify_response(%{body: ""} = frame, id) do
+    {:response, id, frame.verb, frame.target, nil}
+  end
+
+  defp classify_response(%{body: body} = frame, id) do
+    case JSON.decode(body) do
+      {:ok, decoded} -> {:response, id, frame.verb, frame.target, decoded}
+      {:error, reason} -> {:json_decode_error, reason}
     end
   end
 
