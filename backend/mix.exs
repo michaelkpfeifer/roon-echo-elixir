@@ -44,6 +44,7 @@ defmodule RoonBackend.MixProject do
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:excoveralls, "~> 0.18", only: :test},
       {:mint_web_socket, "~> 1.0"},
+      {:phoenix_pubsub, "~> 2.4"},
       {:websock_adapter, "~> 0.5", only: :test}
     ]
   end
