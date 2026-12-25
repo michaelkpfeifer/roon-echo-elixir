@@ -151,7 +151,9 @@ defmodule RoonBackend.Server do
         state
 
       {:moo_decode_error, reason} ->
-        Logger.error("MOO/1 decoding error: reason: #{inspect(reason)}")
+        "MOO/1 decoding error: reason: #{inspect(reason)}, " <>
+          "#{byte_size(payload)} bytes: #{inspect(payload, limit: 300, printable_limit: 300)}"
+
         state
 
       {:json_decode_error, reason} ->
@@ -267,7 +269,7 @@ defmodule RoonBackend.Server do
         %{state | socket: socket}
 
       {:error, reason, socket} ->
-        Logger.critical("WebSocket send failure, reason: #{inspect(reason)}")
+        Logger.warning("WebSocket send failure, reason: #{inspect(reason)}")
         %{state | socket: socket}
     end
   end
