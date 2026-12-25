@@ -19,7 +19,8 @@ defmodule RoonBackend.ServerTest do
         registration_path: ctx.registration_path,
         name: nil,
         backoff_base: 10,
-        backoff_max: 50
+        backoff_max: 50,
+        pubsub: ctx.pubsub
       ]
       |> Keyword.merge(extra_opts)
 
@@ -64,9 +65,13 @@ defmodule RoonBackend.ServerTest do
   end
 
   setup %{tmp_dir: tmp_dir} do
+    pubsub = :"pubsub_#{System.unique_integer([:positive])}"
+    start_supervised!({Phoenix.PubSub, name: pubsub})
+
     %{
       port: FakeCore.start(),
-      registration_path: Path.join(tmp_dir, "registration.json")
+      registration_path: Path.join(tmp_dir, "registration.json"),
+      pubsub: pubsub
     }
   end
 
@@ -278,6 +283,61 @@ defmodule RoonBackend.ServerTest do
   describe "startup" do
     test "the application does not start a Server in the test environment" do
       assert Process.whereis(RoonBackend.Server) == nil
+    end
+  end
+
+  describe "reading and publishing state" do
+    test "status/1 and zones/1 reflect the current state", ctx do
+      server = start_server(ctx)
+      {core, _register} = await_register()
+
+      assert Server.status(server) == :connected
+      assert Server.zones(server) == %{}
+
+      send(core, {:push, registered_frame("core-1", "token-1")})
+      eventually(fn -> Server.status(server) == :registered end)
+
+      assert_receive {:fake_core, :received, {:binary, _subscribe}}, 500
+      send(core, {:push, zones_frame("Subscribed", %{"zones" => [%{"zone_id" => "z1"}]})})
+      eventually(fn -> Map.has_key?(Server.zones(server), "z1") end)
+    end
+
+    test "status changes are broadcast", ctx do
+      Phoenix.PubSub.subscribe(ctx.pubsub, "status")
+      start_server(ctx)
+      {core, _register} = await_register()
+      assert_receive {:status, :connected}, 500
+
+      send(core, {:push, registered_frame("core-1", "token-1")})
+      assert_receive {:status, :registered}, 500
+
+      send(core, :close)
+      assert_receive {:status, :disconnected}, 500
+    end
+
+    test "zone changes are broadcast, and cleared when the connection is lost", ctx do
+      Phoenix.PubSub.subscribe(ctx.pubsub, "zones")
+      start_server(ctx)
+      {core, _register} = await_register()
+      send(core, {:push, registered_frame("core-1", "token-1")})
+      assert_receive {:fake_core, :received, {:binary, _subscribe}}, 500
+
+      send(core, {:push, zones_frame("Subscribed", %{"zones" => [%{"zone_id" => "z1"}]})})
+      assert_receive {:zones, %{"z1" => _}}, 500
+
+      send(core, :close)
+      assert_receive {:zones, zones} when zones == %{}, 500
+    end
+
+    test "frames that change nothing broadcast nothing", ctx do
+      Phoenix.PubSub.subscribe(ctx.pubsub, "zones")
+      start_server(ctx)
+      {core, _register} = await_register()
+
+      send(core, {:push, {:binary, "MOO/1 REQUEST com.roonlabs.ping:1/ping\nRequest-Id: 9\n\n"}})
+      assert_receive {:fake_core, :received, {:binary, _ping_reply}}, 500
+
+      refute_receive {:zones, _}, 100
     end
   end
 end

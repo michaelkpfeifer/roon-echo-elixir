@@ -35,7 +35,8 @@ defmodule RoonBackend.Server do
       registered?: false,
       next_request_id: 2,
       pending: %{},
-      zones: Zones.new()
+      zones: Zones.new(),
+      pubsub: Keyword.get(opts, :pubsub, RoonBackend.PubSub)
     }
 
     {:ok, state, {:continue, :connect}}
@@ -69,11 +70,20 @@ defmodule RoonBackend.Server do
     {:noreply, state}
   end
 
-  defp handle_socket_msg(_msg, %{socket: nil} = state) do
+  @impl true
+  def handle_call(:status, _from, state) do
+    {:reply, status_of(state), state}
+  end
+
+  def handle_call(:zones, _from, state) do
+    {:reply, state.zones, state}
+  end
+
+  defp process_socket_msg(_msg, %{socket: nil} = state) do
     {:noreply, state}
   end
 
-  defp handle_socket_msg(msg, state) do
+  defp process_socket_msg(msg, state) do
     was_connected? = not is_nil(state.socket.websocket)
 
     case Socket.handle_event(state.socket, msg) do
@@ -104,6 +114,26 @@ defmodule RoonBackend.Server do
     end
   end
 
+  defp handle_socket_msg(msg, state) do
+    {:noreply, new_state} = process_socket_msg(msg, state)
+    publish_changes(state, new_state)
+    {:noreply, new_state}
+  end
+
+  defp publish_changes(old, new) do
+    if status_of(old) != status_of(new) do
+      broadcast(new, "status", {:status, status_of(new)})
+    end
+
+    if old.zones != new.zones do
+      broadcast(new, "zones", {:zones, new.zones})
+    end
+  end
+
+  defp broadcast(state, topic, message) do
+    Phoenix.PubSub.broadcast(state.pubsub, topic, message)
+  end
+
   defp handle_frame({:binary, payload}, state) do
     case Protocol.classify_frame(payload) do
       {:ping, request_id} ->
@@ -121,7 +151,9 @@ defmodule RoonBackend.Server do
         state
 
       {:moo_decode_error, reason} ->
-        Logger.error("MOO/1 decoding error: reason: #{inspect(reason)}")
+        "MOO/1 decoding error: reason: #{inspect(reason)}, " <>
+          "#{byte_size(payload)} bytes: #{inspect(payload, limit: 300, printable_limit: 300)}"
+
         state
 
       {:json_decode_error, reason} ->
@@ -237,8 +269,32 @@ defmodule RoonBackend.Server do
         %{state | socket: socket}
 
       {:error, reason, socket} ->
-        Logger.critical("WebSocket send failure, reason: #{inspect(reason)}")
+        Logger.warning("WebSocket send failure, reason: #{inspect(reason)}")
         %{state | socket: socket}
     end
+  end
+
+  def status(server \\ __MODULE__) do
+    GenServer.call(server, :status)
+  end
+
+  def zones(server \\ __MODULE__) do
+    GenServer.call(server, :zones)
+  end
+
+  defp status_of(%{socket: nil}) do
+    :disconnected
+  end
+
+  defp status_of(%{socket: %{websocket: nil}}) do
+    :disconnected
+  end
+
+  defp status_of(%{registered?: true}) do
+    :registered
+  end
+
+  defp status_of(_state) do
+    :connected
   end
 end
