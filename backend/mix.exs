@@ -40,11 +40,12 @@ defmodule RoonBackend.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:bandit, "~> 1.5", only: :test},
+      {:bandit, "~> 1.5"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:excoveralls, "~> 0.18", only: :test},
       {:mint_web_socket, "~> 1.0"},
       {:phoenix_pubsub, "~> 2.4"},
+      {:plug, "~> 1.16"},
       {:websock_adapter, "~> 0.5", only: :test}
     ]
   end

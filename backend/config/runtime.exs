@@ -15,4 +15,6 @@ if config_env() != :test do
   config :roon_backend,
          RoonBackend.Server,
          Keyword.put(settings, :registration_path, registration_path)
+
+  config :roon_backend, :web, port: String.to_integer(System.get_env("PORT", "4000"))
 end
