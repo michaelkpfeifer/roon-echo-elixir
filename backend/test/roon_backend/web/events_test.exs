@@ -4,6 +4,7 @@ defmodule RoonBackend.Web.EventsTest do
   @moduletag :tmp_dir
   @moduletag :capture_log
 
+  alias RoonBackend.FakeCore
   alias RoonBackend.Server
   alias RoonBackend.Web.Router
 
@@ -20,7 +21,7 @@ defmodule RoonBackend.Web.EventsTest do
     if length(events) >= count do
       {conn, events}
     else
-      assert_receive msg, 1_000
+      assert_receive {:tcp, _, _} = msg, 1_000
       {:ok, conn, responses} = Mint.HTTP.stream(conn, msg)
       data = for {:data, ^ref, chunk} <- responses, into: "", do: chunk
       read_events(conn, ref, count, rest <> data, events)
@@ -50,23 +51,26 @@ defmodule RoonBackend.Web.EventsTest do
     if event, do: [{event, data}], else: []
   end
 
-  defp unused_port do
-    {:ok, listen} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}])
-    {:ok, port} = :inet.port(listen)
-    :gen_tcp.close(listen)
-    port
+  defp eventually(fun, attempts \\ 50) do
+    cond do
+      fun.() -> :ok
+      attempts == 0 -> flunk("condition was not met in time")
+      true -> Process.sleep(10) && eventually(fun, attempts - 1)
+    end
   end
 
   setup %{tmp_dir: tmp_dir} do
     pubsub = :"pubsub_#{System.unique_integer([:positive])}"
     start_supervised!({Phoenix.PubSub, name: pubsub})
 
+    core_port = FakeCore.start()
+
     server =
       start_supervised!(
         Supervisor.child_spec(
           {Server,
            host: "127.0.0.1",
-           port: unused_port(),
+           port: core_port,
            path: "/api",
            registration_path: Path.join(tmp_dir, "registration.json"),
            name: nil,
@@ -76,6 +80,8 @@ defmodule RoonBackend.Web.EventsTest do
           restart: :temporary
         )
       )
+
+    eventually(fn -> Server.status(server) == :connected end)
 
     web =
       start_supervised!(
@@ -108,7 +114,7 @@ defmodule RoonBackend.Web.EventsTest do
     {_conn, events} = read_events(conn, ref, 2)
 
     assert events == [
-             {"status", %{"status" => "disconnected"}},
+             {"status", %{"status" => "connected"}},
              {"zones", %{"zones" => []}}
            ]
   end
@@ -117,7 +123,6 @@ defmodule RoonBackend.Web.EventsTest do
     {conn, ref} = open_stream(port)
     {conn, _snapshot} = read_events(conn, ref, 2)
 
-    # the snapshot arrived, so the stream is subscribed
     zone = %{"zone_id" => "z1", "state" => "playing"}
     Phoenix.PubSub.broadcast(pubsub, "zones", {:zones, %{"z1" => zone}})
     Phoenix.PubSub.broadcast(pubsub, "status", {:status, :registered})
