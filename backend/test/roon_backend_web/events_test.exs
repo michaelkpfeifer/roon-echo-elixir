@@ -1,4 +1,4 @@
-defmodule RoonBackend.Web.EventsTest do
+defmodule RoonBackendWeb.EventsTest do
   use ExUnit.Case, async: true
 
   @moduletag :tmp_dir
@@ -6,7 +6,7 @@ defmodule RoonBackend.Web.EventsTest do
 
   alias RoonBackend.FakeCore
   alias RoonBackend.Server
-  alias RoonBackend.Web.Router
+  alias RoonBackendWeb.Router
 
   defp open_stream(port) do
     {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", port)

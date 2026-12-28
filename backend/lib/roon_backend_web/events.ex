@@ -1,4 +1,4 @@
-defmodule RoonBackend.Web.Events do
+defmodule RoonBackendWeb.Events do
   @moduledoc """
   Server-Sent Events: a snapshot of status and zones, then live updates.
   """

@@ -1,4 +1,4 @@
-defmodule RoonBackend.Web.Router do
+defmodule RoonBackendWeb.Router do
   @moduledoc false
   @behaviour Plug
   import Plug.Conn
@@ -10,7 +10,7 @@ defmodule RoonBackend.Web.Router do
 
   @impl true
   def call(%{method: "GET", path_info: ["api", "events"]} = conn, opts) do
-    RoonBackend.Web.Events.stream(conn, opts)
+    RoonBackendWeb.Events.stream(conn, opts)
   end
 
   def call(conn, _opts), do: send_resp(conn, 404, "not found")

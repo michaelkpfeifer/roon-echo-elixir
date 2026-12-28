@@ -16,7 +16,7 @@ defmodule RoonBackend.Application do
 
         [
           {Bandit,
-           plug: RoonBackend.Web.Router,
+           plug: RoonBackendWeb.Router,
            port: Keyword.get(opts, :port, 4000),
            ip: Keyword.get(opts, :ip, :loopback)}
         ]
