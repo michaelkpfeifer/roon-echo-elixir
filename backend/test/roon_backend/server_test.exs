@@ -49,6 +49,10 @@ defmodule RoonBackend.ServerTest do
        "Content-Length: #{byte_size(json)}\n\n" <> json}
   end
 
+  defp complete_frame(id, name) do
+    {:binary, "MOO/1 COMPLETE #{name}\nRequest-Id: #{id}\n\n"}
+  end
+
   defp eventually(fun, attempts \\ 50) do
     cond do
       fun.() -> :ok
@@ -62,6 +66,16 @@ defmodule RoonBackend.ServerTest do
     {:ok, port} = :inet.port(listen)
     :gen_tcp.close(listen)
     port
+  end
+
+  defp registered_server(ctx, extra_opts \\ []) do
+    server = start_server(ctx, extra_opts)
+    {core, _register} = await_register()
+    send(core, {:push, registered_frame("core-1", "token-1")})
+    assert_receive {:fake_core, :received, {:binary, _subscribe}}, 500
+    send(core, {:push, zones_frame("Subscribed", %{"zones" => [%{"zone_id" => "z1"}]})})
+    eventually(fn -> Map.has_key?(Server.zones(server), "z1") end)
+    {server, core}
   end
 
   setup %{tmp_dir: tmp_dir} do
@@ -338,6 +352,67 @@ defmodule RoonBackend.ServerTest do
       assert_receive {:fake_core, :received, {:binary, _ping_reply}}, 500
 
       refute_receive {:zones, _}, 100
+    end
+  end
+
+  describe "control/3" do
+    test "sends the request and returns :ok on COMPLETE Success", ctx do
+      {server, core} = registered_server(ctx)
+      task = Task.async(fn -> Server.control(server, "z1", "pause") end)
+      assert_receive {:fake_core, :received, {:binary, raw}}, 500
+
+      assert {:ok,
+              %{
+                target: "com.roonlabs.transport:2/control",
+                headers: %{"request-id" => "3"},
+                body: body
+              }} =
+               Codec.decode(raw)
+
+      assert JSON.decode!(body) == %{"zone_or_output_id" => "z1", "control" => "pause"}
+
+      send(core, {:push, complete_frame("3", "Success")})
+      assert Task.await(task) == :ok
+    end
+
+    test "returns the core's error name on another COMPLETE", ctx do
+      {server, core} = registered_server(ctx)
+
+      task = Task.async(fn -> Server.control(server, "z1", "pause") end)
+      assert_receive {:fake_core, :received, {:binary, _}}, 500
+
+      send(core, {:push, complete_frame("3", "InvalidRequest")})
+
+      assert Task.await(task) == {:error, "InvalidRequest"}
+    end
+
+    test "times out when the core does not answer", ctx do
+      {server, _core} = registered_server(ctx, request_timeout: 50)
+
+      assert Server.control(server, "z1", "pause") == {:error, :timeout}
+      assert Process.alive?(server)
+    end
+
+    test "fails waiting callers when the connection is lost", ctx do
+      {server, core} = registered_server(ctx)
+      task = Task.async(fn -> Server.control(server, "z1", "pause") end)
+      assert_receive {:fake_core, :received, {:binary, _}}, 500
+
+      send(core, :close)
+      assert Task.await(task) == {:error, :disconnected}
+    end
+
+    test "rejects bad input without talking to the core", ctx do
+      {server, _core} = registered_server(ctx)
+
+      assert Server.control(server, "z1", "explode") == {:error, :invalid_control}
+      assert Server.control(server, "nope", "pause") == {:error, :unknown_zone}
+      refute_receive {:fake_core, :received, _}, 100
+    end
+
+    test "returns :not_connected before registration", ctx do
+      server = start_server(ctx)
+      assert Server.control(server, "z1", "pause") == {:error, :not_connected}
     end
   end
 end

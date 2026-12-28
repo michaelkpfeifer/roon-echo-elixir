@@ -9,6 +9,7 @@ defmodule RoonBackend.Moo.Protocol do
   @register_target "com.roonlabs.registry:1/register"
   @ping_target "com.roonlabs.ping:1/ping"
   @transport "com.roonlabs.transport:2"
+  @controls ~w(play pause playpause stop previous next)
 
   @spec build_register_frame(String.t() | nil) :: binary()
   def build_register_frame(token) do
@@ -56,6 +57,19 @@ defmodule RoonBackend.Moo.Protocol do
   def build_subscribe_zones_frame(request_id, subscription_key) do
     build_request_frame(request_id, @transport <> "/subscribe_zones", %{
       subscription_key: subscription_key
+    })
+  end
+
+  @spec valid_control?(term()) :: boolean()
+  def valid_control?(control) do
+    control in @controls
+  end
+
+  @spec build_control_frame(Codec.request_id(), String.t(), String.t()) :: binary()
+  def build_control_frame(request_id, zone_id, control) when control in @controls do
+    build_request_frame(request_id, @transport <> "/control", %{
+      zone_or_output_id: zone_id,
+      control: control
     })
   end
 

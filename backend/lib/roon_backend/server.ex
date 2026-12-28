@@ -36,7 +36,8 @@ defmodule RoonBackend.Server do
       next_request_id: 2,
       pending: %{},
       zones: Zones.new(),
-      pubsub: Keyword.get(opts, :pubsub, RoonBackend.PubSub)
+      pubsub: Keyword.get(opts, :pubsub, RoonBackend.PubSub),
+      request_timeout: Keyword.get(opts, :request_timeout, 5_000)
     }
 
     {:ok, state, {:continue, :connect}}
@@ -65,6 +66,17 @@ defmodule RoonBackend.Server do
     handle_socket_msg(msg, state)
   end
 
+  def handle_info({:request_timeout, id, token}, state) do
+    case state.pending do
+      %{^id => {:control, from, ^token}} ->
+        GenServer.reply(from, {:error, :timeout})
+        {:noreply, %{state | pending: Map.delete(state.pending, id)}}
+
+      _already_answered_or_stale ->
+        {:noreply, state}
+    end
+  end
+
   def handle_info(other, state) do
     Logger.warning("Unexpected message: #{inspect(other)}")
     {:noreply, state}
@@ -77,6 +89,25 @@ defmodule RoonBackend.Server do
 
   def handle_call(:zones, _from, state) do
     {:reply, state.zones, state}
+  end
+
+  def handle_call({:control, zone_id, control}, from, state) do
+    cond do
+      not Protocol.valid_control?(control) -> {:reply, {:error, :invalid_control}, state}
+      status_of(state) != :registered -> {:reply, {:error, :not_connected}, state}
+      not Map.has_key?(state.zones, zone_id) -> {:reply, {:error, :unknown_zone}, state}
+      true -> {:noreply, send_control(state, from, zone_id, control)}
+    end
+  end
+
+  defp send_control(state, from, zone_id, control) do
+    token = make_ref()
+
+    {id, state} = track_request(state, {:control, from, token})
+
+    Process.send_after(self(), {:request_timeout, id, token}, state.request_timeout)
+
+    send_ws_frame(state, {:binary, Protocol.build_control_frame(id, zone_id, control)})
   end
 
   defp process_socket_msg(_msg, %{socket: nil} = state) do
@@ -184,6 +215,8 @@ defmodule RoonBackend.Server do
   end
 
   defp schedule_reconnect(state) do
+    fail_pending(state.pending, :disconnected)
+
     delay =
       state.attempt
       |> Backoff.delay(state.backoff_base, state.backoff_max)
@@ -201,6 +234,14 @@ defmodule RoonBackend.Server do
         pending: %{},
         zones: Zones.new()
     }
+  end
+
+  defp fail_pending(pending, reason) do
+    for {_id, {:control, from, _token}} <- pending do
+      GenServer.reply(from, {:error, reason})
+    end
+
+    :ok
   end
 
   defp handle_registered(state, core_id, token) do
@@ -229,6 +270,19 @@ defmodule RoonBackend.Server do
   defp handle_response(state, id, nil, verb, name, _body) do
     Logger.warning("Response for unknown request #{id}: #{verb} #{name}")
     state
+  end
+
+  defp handle_response(state, id, {:control, from, _token}, "COMPLETE", name, _body) do
+    GenServer.reply(
+      from,
+      if name == "Success" do
+        :ok
+      else
+        {:error, name}
+      end
+    )
+
+    %{state | pending: Map.delete(state.pending, id)}
   end
 
   defp handle_response(state, id, kind, verb, name, body) do
@@ -296,5 +350,9 @@ defmodule RoonBackend.Server do
 
   defp status_of(_state) do
     :connected
+  end
+
+  def control(server \\ __MODULE__, zone_id, control) do
+    GenServer.call(server, {:control, zone_id, control}, :infinity)
   end
 end

@@ -107,6 +107,18 @@ defmodule RoonBackend.Moo.ProtocolTest do
     end
   end
 
+  test "build_control_frame builds a control request" do
+    raw = Protocol.build_control_frame("3", "z1", "pause")
+
+    assert String.starts_with?(raw, "MOO/1 REQUEST com.roonlabs.transport:2/control\n")
+    assert {:ok, %{headers: %{"request-id" => "3"}, body: body}} = Codec.decode(raw)
+    assert JSON.decode!(body) == %{"zone_or_output_id" => "z1", "control" => "pause"}
+  end
+
+  test "build_control_frame rejects unknown controls" do
+    assert_raise FunctionClauseError, fn -> Protocol.build_control_frame("3", "z1", "explode") end
+  end
+
   describe "classify_frame/1" do
     test "a ping Request with a Request-Id is a ping" do
       raw = "MOO/1 REQUEST com.roonlabs.ping:1/ping\nRequest-Id: 7\n\n"
