@@ -29,3 +29,6 @@
 
 # Ignore auto-generated registration.json
 /backend/config/registration.json
+
+# Ignore everything in the .ignore directory
+/backend/.ignored
