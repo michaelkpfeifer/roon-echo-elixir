@@ -415,4 +415,24 @@ defmodule RoonBackend.ServerTest do
       assert Server.control(server, "z1", "pause") == {:error, :not_connected}
     end
   end
+
+  describe "request/3" do
+    test "returns the core's answer unchanged", ctx do
+      {server, core} = registered_server(ctx)
+      task = Task.async(fn -> Server.request(server, "svc:1/method", %{a: 1}) end)
+
+      assert_receive {:fake_core, :received, {:binary, raw}}, 500
+      assert {:ok, %{target: "svc:1/method", headers: %{"request-id" => "3"}}} = Codec.decode(raw)
+
+      body = JSON.encode!(%{"ok" => true})
+      send(core, {:push, {:binary, "MOO/1 COMPLETE Success\nRequest-Id: 3\n\n" <> body}})
+
+      assert Task.await(task) == {:ok, "COMPLETE", "Success", %{"ok" => true}}
+    end
+
+    test "times out when the core does not answer", ctx do
+      {server, _core} = registered_server(ctx, request_timeout: 50)
+      assert Server.request(server, "svc:1/method", %{}) == {:error, :timeout}
+    end
+  end
 end
