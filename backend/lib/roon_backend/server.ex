@@ -68,7 +68,7 @@ defmodule RoonBackend.Server do
 
   def handle_info({:request_timeout, id, token}, state) do
     case state.pending do
-      %{^id => {:control, from, ^token}} ->
+      %{^id => {kind, from, ^token}} when kind in [:control, :request] ->
         GenServer.reply(from, {:error, :timeout})
         {:noreply, %{state | pending: Map.delete(state.pending, id)}}
 
@@ -100,6 +100,14 @@ defmodule RoonBackend.Server do
     end
   end
 
+  def handle_call({:request, target, body}, from, state) do
+    if status_of(state) == :registered do
+      {:noreply, send_request(state, from, target, body)}
+    else
+      {:reply, {:error, :not_connected}, state}
+    end
+  end
+
   defp send_control(state, from, zone_id, control) do
     token = make_ref()
 
@@ -108,6 +116,14 @@ defmodule RoonBackend.Server do
     Process.send_after(self(), {:request_timeout, id, token}, state.request_timeout)
 
     send_ws_frame(state, {:binary, Protocol.build_control_frame(id, zone_id, control)})
+  end
+
+  defp send_request(state, from, target, body) do
+    token = make_ref()
+    {id, state} = track_request(state, {:request, from, token})
+    Process.send_after(self(), {:request_timeout, id, token}, state.request_timeout)
+
+    send_ws_frame(state, {:binary, Protocol.build_request_frame(id, target, body)})
   end
 
   defp process_socket_msg(_msg, %{socket: nil} = state) do
@@ -237,7 +253,7 @@ defmodule RoonBackend.Server do
   end
 
   defp fail_pending(pending, reason) do
-    for {_id, {:control, from, _token}} <- pending do
+    for {_id, {kind, from, _token}} <- pending, kind in [:control, :request] do
       GenServer.reply(from, {:error, reason})
     end
 
@@ -283,6 +299,16 @@ defmodule RoonBackend.Server do
     )
 
     %{state | pending: Map.delete(state.pending, id)}
+  end
+
+  defp handle_response(state, id, {:request, from, _token}, verb, name, body) do
+    GenServer.reply(from, {:ok, verb, name, body})
+
+    if verb == "COMPLETE" do
+      %{state | pending: Map.delete(state.pending, id)}
+    else
+      state
+    end
   end
 
   defp handle_response(state, id, kind, verb, name, body) do
@@ -354,5 +380,9 @@ defmodule RoonBackend.Server do
 
   def control(server \\ __MODULE__, zone_id, control) do
     GenServer.call(server, {:control, zone_id, control}, :infinity)
+  end
+
+  def request(server \\ __MODULE__, target, body) do
+    GenServer.call(server, {:request, target, body}, :infinity)
   end
 end
